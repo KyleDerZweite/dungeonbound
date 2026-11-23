@@ -1,0 +1,810 @@
+extends CanvasLayer
+# Overlay panels. Nothing here takes mouse input, so clicks always reach the game.
+# Mouse position is only *read* to know which shop row you're pointing at.
+
+const CORNERS := [
+	Control.PRESET_TOP_RIGHT, Control.PRESET_BOTTOM_RIGHT,
+	Control.PRESET_BOTTOM_LEFT, Control.PRESET_TOP_LEFT,
+]
+const HELP_SECONDS := 6.0
+const WIDTH := 430.0
+const HOVER_WIDTH := 400.0
+
+
+## Full-screen layer that draws highlight boxes around shop cards,
+## plus a line from the overlay row you point at to its card.
+class Marks extends Control:
+	var marks: Array = []   # [{card: Control, color: Color, text: String}]
+	var active := -1
+	var anchor := Vector2.ZERO
+	var link_on := false     # scaling-panel row hovered: box + line to the item on the board
+	var link_rect := Rect2()
+	var link_anchor := Vector2.ZERO
+	var badge_rects := {}    # mark index -> Rect2 of its text badge (for hover checks)
+	var multi: Array = []    # badge hovered: rects of the items it talks about
+	var tag_links: Array = []  # hovered item looks for a type: [{anchor: Control, targets: [Control], color}]
+	var multi_anchor := Vector2.ZERO
+	var font_scale := 1.0
+
+	func _draw() -> void:
+		_draw_link()
+		var font := get_theme_default_font()
+		var fs := roundi(get_theme_default_font_size() * font_scale)
+		for i in marks.size():
+			var m = marks[i]
+			if m.has("pos"):  # free-standing badge (e.g. forge odds), centred on pos
+				var t: String = m["text"]
+				var tsz := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+				var tp: Vector2 = m["pos"] - Vector2(tsz.x / 2.0 + 4.0, tsz.y + 4.0)
+				if m.get("left", false):  # left-aligned at pos instead of centred
+					tp = m["pos"] - Vector2(4.0, tsz.y + 4.0)
+				badge_rects[i] = Rect2(tp, tsz + Vector2(8, 4))
+				var base := tp + Vector2(4, font.get_ascent(fs) + 2)
+				if m.get("plain", false):
+					# No box: just text with a dark outline so it reads on any background.
+					draw_string_outline(font, base, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
+				else:
+					draw_rect(Rect2(tp, tsz + Vector2(8, 4)), Color(0.04, 0.04, 0.07, 0.9))
+				draw_string(font, base, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, m["color"])
+				continue
+			var r := card_rect(m["card"])
+			if r.size == Vector2.ZERO or (m.get("hover_only", false) and i != active):
+				continue
+			var col: Color = m["color"]
+			if active >= 0 and i != active:
+				col.a = 0.35
+			if m.has("fill"):
+				# Stand out between the game's own outlines: filled + thick.
+				draw_rect(r, m["fill"])
+				draw_rect(r, col, false, 4.0)
+			else:
+				draw_rect(r.grow(4), col, false, 3.0 if i == active else 2.0)
+			var label: String = m["text"]
+			var ts := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+			var bp := r.position + Vector2(-4, -ts.y - 10)
+			draw_rect(Rect2(bp, ts + Vector2(8, 4)), Color(0.04, 0.04, 0.07, 0.9 * col.a))
+			draw_string(font, bp + Vector2(4, font.get_ascent(fs) + 2), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+			if i == active:
+				var target := Vector2(clampf(anchor.x, r.position.x, r.end.x), clampf(anchor.y, r.position.y, r.end.y))
+				draw_line(anchor, target, col, 2.0, true)
+				draw_circle(anchor, 4.0, col)
+				draw_circle(target, 4.0, col)
+
+	func _draw_link() -> void:
+		for tl in tag_links:
+			var a = tl["anchor"]
+			if not (a is Control) or not is_instance_valid(a) or not a.is_visible_in_tree():
+				continue
+			var ap: Vector2 = (a.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, a.size)).get_center()
+			var tc: Color = tl["color"]
+			for t in tl["targets"]:
+				var tr := card_rect(t)
+				if tr.size == Vector2.ZERO:
+					continue
+				draw_rect(tr.grow(2), tc, false, 3.0)
+				var tp := Vector2(clampf(ap.x, tr.position.x, tr.end.x), clampf(ap.y, tr.position.y, tr.end.y))
+				draw_line(ap, tp, tc, 2.0, true)
+				draw_circle(tp, 4.0, tc)
+			draw_circle(ap, 4.0, tc)
+		var col2 := Color("#e8c060")
+		for r2 in multi:
+			draw_rect(r2.grow(4), col2, false, 3.0)
+			var tgt := Vector2(clampf(multi_anchor.x, r2.position.x, r2.end.x), clampf(multi_anchor.y, r2.position.y, r2.end.y))
+			draw_line(multi_anchor, tgt, col2, 2.0, true)
+			draw_circle(tgt, 4.0, col2)
+		if not multi.is_empty():
+			draw_circle(multi_anchor, 4.0, col2)
+		if not link_on or link_rect.size == Vector2.ZERO:
+			return
+		var col := Color("#e8c060")
+		draw_rect(link_rect.grow(4), col, false, 3.0)
+		var target := Vector2(clampf(link_anchor.x, link_rect.position.x, link_rect.end.x),
+			clampf(link_anchor.y, link_rect.position.y, link_rect.end.y))
+		draw_line(link_anchor, target, col, 2.0, true)
+		draw_circle(link_anchor, 4.0, col)
+		draw_circle(target, 4.0, col)
+
+	static func card_rect(c) -> Rect2:
+		if typeof(c) == TYPE_RECT2:
+			return c
+		if c == null or not is_instance_valid(c) or not (c is Control) or not c.is_visible_in_tree():
+			return Rect2()
+		return c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
+
+
+var corner := 0
+var font_scale := 1.0        # settings: text size
+var _base_fs := 0
+var battle_enabled := true   # settings: battle panel on/off
+var scaling_enabled := true  # settings: growing-items list on/off
+var _panel: PanelContainer
+var _help: RichTextLabel
+var _body: RichTextLabel
+var _rows: VBoxContainer
+var _tail: RichTextLabel
+var _hover_panel: PanelContainer
+var _hover: RichTextLabel
+var _marks: Marks
+var _battle_panel: PanelContainer
+var _scale_panel: PanelContainer
+var _scale_rows: VBoxContainer
+var _scale_targets: Array = []
+var _battle: RichTextLabel
+var _help_left := HELP_SECONDS
+# F1 stats list (beside the inventory)
+var _stats_panel: PanelContainer
+var _stats_title: RichTextLabel
+var _stats_box: VBoxContainer
+var _stats_targets: Array = []
+var _stats_anchor := Rect2()
+var _stats_hot := -1
+
+
+
+func _init() -> void:
+	layer = 120
+	_panel = _make_panel()
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 6)
+	_panel.add_child(box)
+	_help = _label(WIDTH)
+	_body = _label(WIDTH)
+	_rows = VBoxContainer.new()
+	_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rows.add_theme_constant_override("separation", 2)
+	_tail = _label(WIDTH)
+	for c in [_help, _body, _rows, _tail]:
+		box.add_child(c)
+	add_child(_panel)
+
+	_hover_panel = _make_panel()
+	_hover = _label(HOVER_WIDTH)
+	_hover_panel.add_child(_hover)
+	add_child(_hover_panel)
+
+	# Scaling items panel, sits under the main panel.
+	_scale_panel = _make_panel()
+	var sbox := VBoxContainer.new()
+	sbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sbox.add_theme_constant_override("separation", 2)
+	var title := _label(WIDTH)
+	title.text = "[b]SCALING ITEMS[/b]"
+	sbox.add_child(title)
+	_scale_rows = VBoxContainer.new()
+	_scale_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sbox.add_child(_scale_rows)
+	_scale_panel.add_child(sbox)
+	_scale_panel.visible = false
+	add_child(_scale_panel)
+
+	# Small battle panel, top centre: sudden-death timer + win/lose estimate.
+	_battle_panel = _make_panel()
+	_battle = _label(380.0)
+	_battle_panel.add_child(_battle)
+	_battle_panel.visible = false
+	add_child(_battle_panel)
+
+	# F1: the full stat list.
+	_stats_panel = _make_panel()
+	var stv := VBoxContainer.new()
+	stv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stv.add_theme_constant_override("separation", 2)
+	_stats_title = _label(360.0)
+	stv.add_child(_stats_title)
+	_stats_box = VBoxContainer.new()
+	_stats_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stats_box.add_theme_constant_override("separation", 0)
+	stv.add_child(_stats_box)
+	_stats_panel.add_child(stv)
+	_stats_panel.visible = false
+	add_child(_stats_panel)
+
+	# Added last so highlight boxes and lines draw on top of the panels.
+	_marks = Marks.new()
+	_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_marks)
+
+
+func _ready() -> void:
+	_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	set_font_scale(font_scale)
+	get_viewport().size_changed.connect(place)
+	place()
+
+
+func _make_panel() -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.04, 0.07, 0.85)
+	sb.border_color = Color(0.85, 0.68, 0.3, 0.6)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(10)
+	pc.add_theme_stylebox_override("panel", sb)
+	return pc
+
+
+func _label(width: float) -> RichTextLabel:
+	var l := RichTextLabel.new()
+	l.set_meta("dbo_w", width)
+	l.bbcode_enabled = true
+	l.fit_content = true
+	l.scroll_active = false
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(width, 0)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_apply_fs(l)
+	return l
+
+
+## Text size setting: scales every overlay label (and its width) plus the board labels.
+func set_font_scale(f: float) -> void:
+	font_scale = clampf(f, 0.6, 2.0)
+	for l in find_children("*", "RichTextLabel", true, false):
+		_apply_fs(l)
+	_marks.font_scale = font_scale
+	_marks.queue_redraw()
+	for pnl in [_panel, _hover_panel, _scale_panel, _battle_panel, _stats_panel]:
+		pnl.reset_size()
+	if is_inside_tree():
+		place.call_deferred()
+
+
+func _apply_fs(l: RichTextLabel) -> void:
+	if _base_fs <= 0:
+		if not l.is_inside_tree():
+			return
+		_base_fs = l.get_theme_font_size("normal_font_size")
+	var fs := roundi(_base_fs * font_scale)
+	for k in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size", "mono_font_size"]:
+		l.add_theme_font_size_override(k, fs)
+	l.custom_minimum_size.x = float(l.get_meta("dbo_w", WIDTH)) * font_scale
+
+
+func _put_text(l: RichTextLabel, text: String) -> bool:
+	l.visible = text != ""
+	if l.text == text:
+		return false
+	l.text = text
+	return true
+
+
+## help: header line. body: main section. rows: one string per shop row.
+## tail: below the shop. hover: the side panel (empty = hidden).
+func render(help: String, body: String, rows: Array, tail: String, hover: String) -> void:
+	var changed := _put_text(_help, help if _help_left > 0.0 else "")
+	changed = _put_text(_body, body) or changed
+	changed = _put_text(_tail, tail) or changed
+	while _rows.get_child_count() < rows.size():
+		_rows.add_child(_label(WIDTH))
+	for i in _rows.get_child_count():
+		var l: RichTextLabel = _rows.get_child(i)
+		changed = _put_text(l, rows[i] if i < rows.size() else "") or changed
+	_rows.visible = not rows.is_empty()
+	_hover_panel.visible = hover != ""
+	changed = _put_text(_hover, hover) or changed
+	if changed:
+		_panel.reset_size()
+		place.call_deferred()
+
+
+## Rows of the scaling panel, and the board control each row points at.
+func render_scaling(rows: Array, targets: Array) -> void:
+	if not scaling_enabled:
+		rows = []
+		targets = []
+	_scale_targets = targets
+	var vis: bool = not rows.is_empty()
+	var changed: bool = _scale_panel.visible != vis
+	_scale_panel.visible = vis
+	while _scale_rows.get_child_count() < rows.size():
+		_scale_rows.add_child(_label(WIDTH))
+	for i in _scale_rows.get_child_count():
+		var l: RichTextLabel = _scale_rows.get_child(i)
+		changed = _put_text(l, rows[i] if i < rows.size() else "") or changed
+	if changed:
+		_scale_panel.reset_size()
+		place.call_deferred()
+
+
+func render_battle(text: String) -> void:
+	if not battle_enabled:
+		text = ""
+	_battle_panel.visible = text != ""
+	if _battle.text != text:
+		_battle.text = text
+		_battle_panel.reset_size()
+	if _battle_panel.visible and is_inside_tree():
+		var vp := get_viewport().get_visible_rect().size
+		var sz := _battle_panel.get_combined_minimum_size()
+		_battle_panel.size = sz
+		_battle_panel.position = Vector2((vp.x - sz.x) / 2.0, 12.0)
+
+
+## Main panel only appears on shop/loot screens; the hover panel appears on its own.
+func set_main_visible(v: bool) -> void:
+	if _panel.visible != v:
+		_panel.visible = v
+		place.call_deferred()
+
+
+func set_tag_links(links: Array) -> void:
+	_marks.tag_links = links
+	_marks.queue_redraw()
+
+
+func set_marks(marks: Array) -> void:
+	_marks.marks = marks
+	_marks.badge_rects = {}
+	if marks.is_empty():
+		_marks.active = -1
+	_marks.queue_redraw()
+
+
+func flash_help() -> void:
+	_help_left = HELP_SECONDS
+
+
+func next_corner() -> void:
+	corner = (corner + 1) % CORNERS.size()
+	place()
+
+
+var _last_real := 0.0
+
+
+func _process(_delta: float) -> void:
+	# Real time, not game time: the game sets time_scale to 0 while paused.
+	var now := Time.get_ticks_msec() / 1000.0
+	var delta := clampf(now - _last_real, 0.0, 0.5) if _last_real > 0.0 else 0.0
+	_last_real = now
+	if not visible:
+		return
+	if _help_left > 0.0:
+		_help_left -= delta
+		if _help_left <= 0.0:
+			_help.visible = false
+			_panel.reset_size()
+			place.call_deferred()
+	var mp := get_viewport().get_mouse_position()
+	_update_link(mp)
+	_update_badge_hover(mp)
+	if not _marks.tag_links.is_empty():
+		_marks.queue_redraw()
+	if _marks.marks.is_empty():
+		return
+	# Which shop row is the mouse over? (reading only, no input is consumed)
+	var active := -1
+	for i in _rows.get_child_count():
+		var row: Control = _rows.get_child(i)
+		var r := row.get_global_rect()
+		if row.visible and r.has_point(mp):
+			active = i
+			var x := r.position.x - 6.0 if corner <= 1 else r.end.x + 6.0
+			_marks.anchor = Vector2(x, r.get_center().y)
+			break
+	_marks.active = active if active < _marks.marks.size() else -1
+	_marks.queue_redraw()
+
+
+## Pointing at a badge that names items (e.g. the fusion suggestion) outlines those items.
+func _update_badge_hover(mp: Vector2) -> void:
+	var had := not _marks.multi.is_empty()
+	_marks.multi = []
+	for i in _marks.marks.size():
+		var m = _marks.marks[i]
+		if not m.has("targets") or not _marks.badge_rects.has(i):
+			continue
+		var br: Rect2 = _marks.badge_rects[i]
+		if br.has_point(mp):
+			for t in m["targets"]:
+				if t is Control and is_instance_valid(t) and t.is_visible_in_tree():
+					_marks.multi.append(t.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, t.size))
+			_marks.multi_anchor = Vector2(br.get_center().x, br.end.y)
+			break
+	if _marks.multi.is_empty():
+		_update_stats_hover(mp)
+	if had or not _marks.multi.is_empty():
+		_marks.queue_redraw()
+
+
+## F1 list: pointing at a stat outlines (and links) the items that affect it.
+func _update_stats_hover(mp: Vector2) -> void:
+	var hot := -1
+	if _stats_panel.visible:
+		for i in _stats_box.get_child_count():
+			var row: Control = _stats_box.get_child(i)
+			if row.visible and row.get_global_rect().has_point(mp):
+				hot = i
+				var r := row.get_global_rect()
+				_marks.multi_anchor = Vector2(r.end.x + 6.0, r.get_center().y)
+				if i < _stats_targets.size():
+					for t in _stats_targets[i]:
+						if t is Control and is_instance_valid(t) and t.is_visible_in_tree():
+							_marks.multi.append(t.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, t.size))
+				break
+	if hot != _stats_hot:
+		if _stats_hot >= 0 and _stats_hot < _stats_box.get_child_count():
+			(_stats_box.get_child(_stats_hot) as CanvasItem).modulate = Color.WHITE
+		if hot >= 0:
+			(_stats_box.get_child(hot) as CanvasItem).modulate = Color(1.0, 0.9, 0.6)
+		_stats_hot = hot
+
+
+## F1: rows = [[label, value, [item controls]], …] (empty = hidden). anchor = the
+## game's inventory sidebar, the list goes right of it.
+func render_stats(title: String, rows: Array, anchor: Rect2) -> void:
+	_stats_panel.visible = not rows.is_empty()
+	if rows.is_empty():
+		_stats_targets = []
+		return
+	_stats_anchor = anchor
+	var changed := _put_text(_stats_title, title)
+	while _stats_box.get_child_count() < rows.size():
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(_label(220.0))
+		hb.add_child(_label(140.0))
+		_stats_box.add_child(hb)
+	_stats_targets = []
+	for i in _stats_box.get_child_count():
+		var hb: Control = _stats_box.get_child(i)
+		hb.visible = i < rows.size()
+		if not hb.visible:
+			continue
+		var r: Array = rows[i]
+		var linked: bool = not r[2].is_empty()
+		var col := "#ffffff" if linked else "#9a9a9a"
+		changed = _put_text(hb.get_child(0) as RichTextLabel, "[color=%s]%s[/color]" % [col, str(r[0]).replace("[", "[lb]")]) or changed
+		changed = _put_text(hb.get_child(1) as RichTextLabel, "[right][color=%s]%s[/color][/right]" % [col, str(r[1]).replace("[", "[lb]")]) or changed
+		_stats_targets.append(r[2])
+	if changed:
+		_stats_panel.reset_size()
+	_place_side()
+
+
+func _place_side() -> void:
+	if not is_inside_tree():
+		return
+	var vp := get_viewport().get_visible_rect().size
+	if _stats_panel.visible:
+		var ss := _stats_panel.get_combined_minimum_size()
+		_stats_panel.size = ss
+		var x := _stats_anchor.end.x + 8.0 if _stats_anchor.size.x > 0.0 else 12.0
+		var y := _stats_anchor.position.y if _stats_anchor.size.x > 0.0 else 80.0
+		_stats_panel.position = Vector2(clampf(x, 0.0, maxf(0.0, vp.x - ss.x)), clampf(y, 0.0, maxf(0.0, vp.y - ss.y)))
+
+
+
+func _update_link(mp: Vector2) -> void:
+	var was := _marks.link_on
+	_marks.link_on = false
+	if _scale_panel.visible:
+		for i in _scale_rows.get_child_count():
+			var row: Control = _scale_rows.get_child(i)
+			var r := row.get_global_rect()
+			if row.visible and r.has_point(mp) and i < _scale_targets.size():
+				var t = _scale_targets[i]
+				if t is Control and is_instance_valid(t) and t.is_visible_in_tree():
+					_marks.link_rect = t.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, t.size)
+					_marks.link_anchor = Vector2(r.position.x - 6.0 if corner <= 1 else r.end.x + 6.0, r.get_center().y)
+					_marks.link_on = true
+				break
+	if was or _marks.link_on:
+		_marks.queue_redraw()
+
+
+func place() -> void:
+	var preset = CORNERS[corner]
+	var right := corner <= 1
+	var bottom := corner == 1 or corner == 2
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN if right else Control.GROW_DIRECTION_END
+	_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN if bottom else Control.GROW_DIRECTION_END
+	_panel.set_anchors_and_offsets_preset(preset, Control.PRESET_MODE_MINSIZE, 12)
+	# Hover panel sits beside the main panel (towards the screen centre),
+	# aligned to its top (or bottom), so the main panel never jumps.
+	var hs := _hover_panel.get_combined_minimum_size()
+	_hover_panel.size = hs
+	var vp := get_viewport().get_visible_rect().size if is_inside_tree() else Vector2.ZERO
+	var x: float
+	var y: float
+	if _panel.visible:
+		x = _panel.position.x - hs.x - 8.0 if right else _panel.position.x + _panel.size.x + 8.0
+		y = _panel.position.y if not bottom else _panel.position.y + _panel.size.y - hs.y
+	else:
+		# Main panel hidden: hover panel takes the corner itself.
+		x = vp.x - hs.x - 12.0 if right else 12.0
+		y = 12.0 if not bottom else vp.y - hs.y - 12.0
+	_hover_panel.position = Vector2(x, y)
+	if _scale_panel.visible:
+		var ss := _scale_panel.get_combined_minimum_size()
+		_scale_panel.size = ss
+		var sx := _panel.position.x + _panel.size.x - ss.x if right else _panel.position.x
+		var sy := _panel.position.y + _panel.size.y + 8.0 if not bottom else _panel.position.y - ss.y - 8.0
+		_scale_panel.position = Vector2(sx, sy)
+
+
+## Settings: a "DBO" button next to the game's REPORT BUG button that opens a flyout
+## with two tabs. Its own layer, so it stays usable while the overlay is hidden.
+## This is the only part of the overlay that takes clicks.
+class SettingsLayer extends CanvasLayer:
+	# [key, label, indent] – "@corner" / "@size" are cycle buttons, "-" a separator.
+	const GENERAL := [
+		["shown", "Show overlay  (F8)"],
+		["@corner", ""],
+		["@size", ""],
+		["compact", "Short text (scores only)"],
+		["scores", "Item scores on hover (no advice)"],
+		["score_badges", "Score on every item card"],
+		["-", ""],
+		["predict", "Battle prediction"],
+		["sudden", "Sudden death timer"],
+		["scaling", "Scaling items list"],
+		["wheel", "Wheel of fortune odds"],
+		["gamble", "Gambler's forge odds"],
+		["char_select", "Character select stat ranges"],
+	]
+	const RECS := [
+		["recs", "All recommendations"],
+		["-", ""],
+		["shop", "Shop best buys"],
+		["afford_only", "only items I can afford", 1],
+		["loot", "Loot"],
+		["weakest", "Weakest item"],
+		["hover", "Item comparison on hover"],
+		["gems", "Gem placement"],
+		["fusion", "Fusion forge"],
+		["attune", "Affinity forge"],
+		["mega", "Mega forge"],
+		["altar", "Upgrade altar"],
+		["dismantle", "Dismantling bench"],
+		["sanctify", "Sanctifying altar"],
+		["curse", "Cursed shrine"],
+		["rune", "Runic pedestal"],
+	]
+	const DEBUG := [
+		["debug_dump", "F9 state dumps (dbo_dump_f9_*.txt)"],
+		["debug_file", "Debug file per run (dbo_debug.txt)"],
+	]
+	const CORNER_NAMES := ["Top right", "Bottom right", "Bottom left", "Top left"]
+	const SIZES := [[0.85, "Small"], [1.0, "Normal"], [1.15, "Large"], [1.3, "Huge"]]
+	const ANCHOR_NAME := "CrawlReportBugButton"
+
+	var changed: Callable  # (key: String, value)
+	var _btn: Button
+	var _blocker: Control
+	var _fly: PanelContainer
+	var _pages: Array = []
+	var _tab_btns: Array = []
+	var _checks := {}
+	var _corner_btn: Button
+	var _size_btn: Button
+	var _vals := {}
+	var _anchor = null      # the game's REPORT BUG button
+	var _styled_from = null
+	var _find_t := 99.0
+	var _last_real := 0.0
+
+	func _init() -> void:
+		layer = 121
+		_blocker = Control.new()
+		_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+		_blocker.visible = false
+		_blocker.gui_input.connect(_on_block_input)
+		add_child(_blocker)
+
+		_btn = Button.new()
+		_btn.text = "DBO"
+		_btn.focus_mode = Control.FOCUS_NONE
+		_btn.visible = false
+		_btn.pressed.connect(_toggle)
+		add_child(_btn)
+
+		_fly = PanelContainer.new()
+		_fly.mouse_filter = Control.MOUSE_FILTER_STOP
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.04, 0.04, 0.07, 0.96)
+		sb.border_color = Color(0.85, 0.68, 0.3, 0.8)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(6)
+		sb.set_content_margin_all(12)
+		_fly.add_theme_stylebox_override("panel", sb)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 6)
+		_fly.add_child(box)
+
+		var tabs := HBoxContainer.new()
+		tabs.add_theme_constant_override("separation", 6)
+		box.add_child(tabs)
+		for i in 3:
+			var tb := Button.new()
+			tb.text = ["GENERAL", "RECOMMENDATIONS", "DEBUG"][i]
+			tb.toggle_mode = true
+			tb.focus_mode = Control.FOCUS_NONE
+			tb.pressed.connect(_show_tab.bind(i, true))
+			tabs.add_child(tb)
+			_tab_btns.append(tb)
+		box.add_child(HSeparator.new())
+		for list in [GENERAL, RECS, DEBUG]:
+			var page := VBoxContainer.new()
+			page.add_theme_constant_override("separation", 2)
+			for it in list:
+				_add_entry(page, it)
+			box.add_child(page)
+			_pages.append(page)
+		box.add_child(HSeparator.new())
+		var keys := Label.new()
+		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list"
+		keys.add_theme_color_override("font_color", Color("#8a8a8a"))
+		box.add_child(keys)
+		_fly.visible = false
+		add_child(_fly)
+		_show_tab(0, false)
+
+	func _add_entry(page: VBoxContainer, it: Array) -> void:
+		var key: String = it[0]
+		if key == "-":
+			page.add_child(HSeparator.new())
+		elif key == "@corner":
+			_corner_btn = _cycle_button(_next_corner)
+			page.add_child(_corner_btn)
+		elif key == "@size":
+			_size_btn = _cycle_button(_next_size)
+			page.add_child(_size_btn)
+		else:
+			var cb := CheckBox.new()
+			cb.text = it[1]
+			cb.focus_mode = Control.FOCUS_NONE
+			cb.toggled.connect(_on_toggled.bind(key))
+			if it.size() > 2:
+				var m := MarginContainer.new()
+				m.add_theme_constant_override("margin_left", 28 * int(it[2]))
+				m.add_child(cb)
+				page.add_child(m)
+			else:
+				page.add_child(cb)
+			_checks[key] = cb
+
+	func _cycle_button(cb: Callable) -> Button:
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.pressed.connect(cb)
+		return b
+
+	func _ready() -> void:
+		_blocker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	## Show the current values (without firing change callbacks).
+	func sync(settings: Dictionary) -> void:
+		_vals = settings.duplicate()
+		for k in _checks:
+			_checks[k].set_pressed_no_signal(bool(settings.get(k, true)))
+		_show_tab(int(settings.get("tab", 0)), false)
+		_refresh_labels()
+
+	func _refresh_labels() -> void:
+		var corner := int(_vals.get("corner", 0)) % CORNER_NAMES.size()
+		_corner_btn.text = "Panel corner: %s  (Shift+F8)" % CORNER_NAMES[corner]
+		_size_btn.text = "Text size: %s" % _size_name(float(_vals.get("text_size", 1.0)))
+		# Greyed out while their parent switch is off.
+		var recs := bool(_vals.get("recs", true))
+		for it in RECS:
+			if _checks.has(it[0]) and it[0] != "recs":
+				_checks[it[0]].disabled = not recs
+		if _checks.has("afford_only"):
+			_checks["afford_only"].disabled = not recs or not bool(_vals.get("shop", true))
+
+	func _size_name(f: float) -> String:
+		for sz in SIZES:
+			if absf(sz[0] - f) < 0.01:
+				return sz[1]
+		return "%d%%" % roundi(f * 100.0)
+
+	func _set_val(key: String, v) -> void:
+		_vals[key] = v
+		_refresh_labels()
+		if changed.is_valid():
+			changed.call(key, v)
+
+	func _on_toggled(on: bool, key: String) -> void:
+		_set_val(key, on)
+
+	func _next_corner() -> void:
+		_set_val("corner", (int(_vals.get("corner", 0)) + 1) % CORNER_NAMES.size())
+
+	func _next_size() -> void:
+		var cur := float(_vals.get("text_size", 1.0))
+		var idx := 0
+		for i in SIZES.size():
+			if absf(SIZES[i][0] - cur) < 0.01:
+				idx = (i + 1) % SIZES.size()
+		_set_val("text_size", SIZES[idx][0])
+
+	func _show_tab(i: int, save: bool) -> void:
+		i = clampi(i, 0, _pages.size() - 1)
+		for j in _pages.size():
+			_pages[j].visible = j == i
+			_tab_btns[j].set_pressed_no_signal(j == i)
+		if _fly.visible:
+			_fly.reset_size()
+			_place()
+		if save and int(_vals.get("tab", 0)) != i:
+			_set_val("tab", i)
+
+	func _toggle() -> void:
+		_set_open(not _fly.visible)
+
+	func _set_open(v: bool) -> void:
+		_fly.visible = v
+		_blocker.visible = v
+		if v:
+			_fly.reset_size()
+			_place()
+
+	func _on_block_input(ev: InputEvent) -> void:
+		# Clicking anywhere outside the flyout closes it (and doesn't reach the game).
+		if ev is InputEventMouseButton and ev.pressed:
+			_set_open(false)
+
+	## Called by main every frame: follow the REPORT BUG button, hide on the pause menu.
+	func tick(paused: bool, in_run: bool) -> void:
+		var now := Time.get_ticks_msec() / 1000.0
+		_find_t += clampf(now - _last_real, 0.0, 0.5) if _last_real > 0.0 else 0.0
+		_last_real = now
+		if _anchor != null and not is_instance_valid(_anchor):
+			_anchor = null
+		if _anchor == null and _find_t > 1.0:
+			_find_t = 0.0
+			var tree := Engine.get_main_loop() as SceneTree
+			if tree != null:
+				_anchor = tree.root.find_child(ANCHOR_NAME, true, false)
+		var anchor_ok: bool = _anchor is Control and _anchor.is_visible_in_tree()
+		var show_btn: bool = not paused and (anchor_ok or in_run)
+		_btn.visible = show_btn
+		if not show_btn:
+			if _fly.visible:
+				_set_open(false)
+			return
+		if anchor_ok and _styled_from != _anchor:
+			_copy_style(_anchor)
+		_place()
+
+	func _copy_style(src: Control) -> void:
+		_styled_from = src
+		for st in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+			if src.has_theme_stylebox(st):
+				_btn.add_theme_stylebox_override(st, src.get_theme_stylebox(st))
+		if src.has_theme_font("font"):
+			var f := src.get_theme_font("font")
+			var fs := src.get_theme_font_size("font_size")
+			_btn.add_theme_font_override("font", f)
+			_btn.add_theme_font_size_override("font_size", fs)
+			var th := Theme.new()
+			th.default_font = f
+			th.default_font_size = maxi(int(fs * 0.8), 12)
+			_fly.theme = th
+		for c in ["font_color", "font_hover_color", "font_pressed_color"]:
+			if src.has_theme_color(c):
+				_btn.add_theme_color_override(c, src.get_theme_color(c))
+
+	func _place() -> void:
+		var vp := get_viewport().get_visible_rect().size if _btn.is_inside_tree() else Vector2(1920, 1080)
+		var bs := _btn.get_combined_minimum_size()
+		if _anchor is Control and _anchor.is_visible_in_tree():
+			var ar: Rect2 = _anchor.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, _anchor.size)
+			bs.y = maxf(bs.y, ar.size.y)
+			_btn.position = Vector2(ar.end.x + 12.0, ar.position.y)
+		else:
+			_btn.position = Vector2(12.0, vp.y - bs.y - 12.0)  # fallback: bottom-left
+		_btn.size = bs
+		if _fly.visible:
+			var fs := _fly.get_combined_minimum_size()
+			_fly.size = fs
+			var fx := clampf(_btn.position.x, 8.0, maxf(8.0, vp.x - fs.x - 8.0))
+			var fy := _btn.position.y + bs.y + 6.0
+			if fy + fs.y > vp.y - 8.0:
+				fy = _btn.position.y - fs.y - 6.0
+			_fly.position = Vector2(fx, maxf(8.0, fy))

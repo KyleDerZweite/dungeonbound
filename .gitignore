@@ -1,0 +1,8 @@
+.vscode/
+SavesDir/
+steam_input/
+
+dungeonbound.exe
+libgodot*
+steam_api64.dll
+dbo_*.txt
