@@ -65,13 +65,52 @@ static func apply(root: Window, data: Dictionary, snapshot: Dictionary, result: 
 	var failure := _run(root, inv, targets)
 	if failure.is_empty():
 		print("[DBO] apply: placed ", targets.size(), " pieces")
+		_refresh_ui(root)
 		return {"ok": true}
 	print("[DBO] apply failed: ", failure, " -> restoring snapshot")
 	saver.call("restore_inventory_block", inv, block, data["char_id"])
+	_refresh_ui(root)
 	var restored := _layout(inv) == before
 	if not restored:
 		print("[DBO] apply: restore did not reproduce the previous layout")
 	return {"error": failure, "restored": restored}
+
+
+## The F9 dump lists no signals on inventory.gd and no methods of item_grid_ui.gd / crawl.gd,
+## so this emits the EventBus signals the game uses for board changes and calls whichever
+## refresh method the grid and crawl screens expose. Every call is guarded and logged.
+const BUS_SIGNALS := [["equipment_changed", [-1]], ["equip_pieces_redraw", []], ["player_stat_changed", []]]
+const UI_METHODS := ["refresh", "_refresh", "rebuild", "_rebuild", "redraw", "_redraw", "refresh_items",
+	"_refresh_items", "refresh_grid", "_refresh_grid", "rebuild_grid", "_rebuild_grid", "refresh_inventory",
+	"_refresh_inventory", "_refresh_grids", "_rebuild_grids", "_on_inventory_changed", "_on_equipment_changed"]
+const UI_SCRIPTS := ["item_grid_ui.gd", "crawl.gd"]
+
+
+static func _refresh_ui(root: Window) -> void:
+	var used := PackedStringArray()
+	var bus := root.get_node_or_null("EventBus")
+	if bus != null:
+		for entry in BUS_SIGNALS:
+			if bus.has_signal(entry[0]):
+				bus.callv("emit_signal", [entry[0]] + entry[1])
+				used.append("EventBus." + entry[0])
+	for node in root.find_children("*", "Control", true, false):
+		var script = node.get_script()
+		if script == null or not String(script.resource_path).get_file() in UI_SCRIPTS:
+			continue
+		for m in UI_METHODS:
+			if node.has_method(m) and _arg_count(node, m) == 0:
+				node.call(m)
+				used.append(String(script.resource_path).get_file() + "." + m)
+		node.queue_redraw()
+	print("[DBO] apply: UI refresh via ", used)
+
+
+static func _arg_count(node: Object, method: String) -> int:
+	for m in node.get_method_list():
+		if String(m.name) == method:
+			return m.args.size() - m.default_args.size()
+	return -1
 
 
 static func _run(root: Window, inv, targets: Array) -> String:
