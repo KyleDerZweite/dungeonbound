@@ -1,11 +1,14 @@
 extends Node
 # Dungeonbound overlay (v2). Read-only: it never changes game state.
+#   F6        optimize inventory / clear preview
 #   F8        show / hide (also reloads user://dbo_weights.json)
 #   Shift+F8  move to the next screen corner
 
 const S = preload("res://dbo/state.gd")
 const Score = preload("res://dbo/score.gd")
 const Ui = preload("res://dbo/ui.gd")
+const InventorySnapshot = preload("res://dbo/autosorter/snapshot.gd")
+const InventorySolver = preload("res://dbo/autosorter/solver.gd")
 
 const SHOW_STATS := false  # parked for now; flip to true to bring the stats block back
 
@@ -47,6 +50,16 @@ var _full_t := 0.0
 var _last_hover := 0
 var _drops: Array = []
 var _f8_was := false
+var _f6_was := false
+var _sort_active := false
+var _sort_pending := false
+var _sort_thread: Thread
+var _sort_solver: RefCounted
+var _sort_profile := InventorySolver.POWER
+var _sort_grid: Control
+var _sort_geometry := {}
+var _sort_signature: Array = []
+var _sort_poll := 0.0
 var _debug_seed := -1
 var _pm: Node = null  # cached PauseMenu node
 var _resolver = null       # combat engine node (cached)
@@ -99,6 +112,8 @@ func _ready() -> void:
 	_load_settings()
 	ui = Ui.new()
 	add_child(ui)
+	ui.sort_profile_changed.connect(_toggle_sort_profile)
+	ui.sort_cleared.connect(_clear_sort)
 	settings_ui = Ui.SettingsLayer.new()
 	add_child(settings_ui)
 	settings_ui.changed = _on_setting
@@ -268,14 +283,13 @@ func _process(delta: float) -> void:
 	if _modal is CanvasItem and _modal.is_visible_in_tree():
 		paused = true
 	settings_ui.tick(paused, _in_run)
-	if not shown:
-		return
 	# Ctrl held: hide the overlay for a moment (e.g. when it covers a game tooltip).
 	var ctrl := Input.is_physical_key_pressed(KEY_CTRL)
-	var want := not paused and not ctrl
+	var want := shown and not paused and not ctrl
 	if ui.visible != want:
 		ui.visible = want
-	if paused:
+	_tick_sort(real, want)
+	if not shown or paused:
 		return
 
 	_poll_t += real
@@ -295,6 +309,113 @@ func _process(delta: float) -> void:
 	if _dirty:
 		_dirty = false
 		_refresh()
+
+
+func _exit_tree() -> void:
+	# The loader may replace scripts as soon as this overlay leaves the tree.
+	if _sort_thread != null:
+		_sort_thread.wait_to_finish()
+
+
+func _tick_sort(real: float, visible: bool) -> void:
+	var pressed := Input.is_physical_key_pressed(KEY_F6)
+	var toggle := pressed and not _f6_was and visible
+	_f6_was = pressed
+	if toggle:
+		if _sort_active:
+			_clear_sort()
+		else:
+			_start_sort()
+
+	if _sort_thread != null and not _sort_thread.is_alive():
+		var result: Dictionary = _sort_thread.wait_to_finish()
+		_sort_thread = null
+		_sort_solver = null
+		if _sort_pending:
+			_sort_pending = false
+			if _sort_is_current():
+				ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, result)
+			else:
+				_sort_changed()
+
+	if not _sort_active or _sort_signature.is_empty():
+		return
+	_sort_poll += real
+	if _sort_poll >= POLL:
+		_sort_poll = 0.0
+		if not _sort_is_current():
+			_sort_changed()
+
+
+func _sort_is_current() -> bool:
+	if not is_instance_valid(_sort_grid) or not _sort_grid.is_visible_in_tree():
+		return false
+	var live := InventorySnapshot.source(get_tree().root)
+	return InventorySnapshot.placement_signature(live) == _sort_signature and (
+		InventorySnapshot.grid_geometry(_sort_grid, live["inventory"]) == _sort_geometry)
+
+
+func _clear_sort() -> void:
+	_sort_active = false
+	_sort_pending = false
+	_sort_signature.clear()
+	_sort_geometry = {}
+	_sort_grid = null
+	ui.clear_sort()
+
+
+func _sort_changed() -> void:
+	_clear_sort()
+	_sort_active = true
+	ui.show_sort(null, {}, _sort_profile, {"error": "Inventory changed. Press F6 to clear, then optimize again."})
+
+
+func _toggle_sort_profile() -> void:
+	_sort_profile = InventorySolver.LEVEL if _sort_profile == InventorySolver.POWER else InventorySolver.POWER
+	_start_sort()
+
+
+func _start_sort() -> void:
+	_clear_sort()
+	_sort_active = true
+	if _sort_thread != null:
+		ui.show_sort(null, {}, _sort_profile, {"error": "The previous search is finishing. Try again shortly."})
+		return
+	var root := get_tree().root
+	var data := InventorySnapshot.source(root)
+	if data.is_empty():
+		ui.show_sort(null, {}, _sort_profile, {"error": "Open the combat inventory during a run."})
+		return
+	_sort_grid = InventorySnapshot.find_grid(root, data["inventory"])
+	if _sort_grid == null:
+		ui.show_sort(null, {}, _sort_profile, {"error": "The combat inventory grid could not be located."})
+		return
+	_sort_geometry = InventorySnapshot.grid_geometry(_sort_grid, data["inventory"])
+	if _sort_geometry.is_empty():
+		ui.show_sort(_sort_grid, {}, _sort_profile, {"error": "The inventory grid geometry could not be read."})
+		return
+
+	var global := root.get_node("Global")
+	var ctx := {"player": data["player"], "equipped_items": S.equipped_items(global, data),
+		"sweep_period": sweep_period(),
+		"perm_mult": _perm_mult(root), "gold": _gold(root), "kills": _kills(root)}
+	var sort_weights := weights if _char == data["char_id"] and not weights.is_empty() else Score.load_weights(data["char_id"])
+	var snapshot := InventorySnapshot.capture(data, _sort_geometry, ctx, sort_weights)
+	if snapshot.has("error"):
+		ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, snapshot)
+		return
+
+	_sort_signature = InventorySnapshot.placement_signature(data)
+	_sort_thread = Thread.new()
+	_sort_solver = InventorySolver.new()
+	var job: Callable = _sort_solver.solve.bind(InventorySnapshot.solver_input(snapshot), _sort_profile)
+	if _sort_thread.start(job) != OK:
+		_sort_thread = null
+		_sort_solver = null
+		ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, {"error": "Could not start the inventory search."})
+		return
+	_sort_pending = true
+	ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, {}, true)
 
 
 func _refresh() -> void:

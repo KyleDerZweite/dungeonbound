@@ -1,6 +1,5 @@
 extends CanvasLayer
-# Overlay panels. Nothing here takes mouse input, so clicks always reach the game.
-# Mouse position is only *read* to know which shop row you're pointing at.
+# Overlay panels. Highlights pass mouse input through to the game.
 
 const CORNERS := [
 	Control.PRESET_TOP_RIGHT, Control.PRESET_BOTTOM_RIGHT,
@@ -112,6 +111,61 @@ class Marks extends Control:
 		return c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
 
 
+class InventoryGhost extends Control:
+	const ADD := Color("#73eba3")
+	const MOVE := Color("#72d8ff")
+	const KEEP := Color("#c4d2da")
+	const REMOVE := Color("#ff8b89")
+
+	var grid: Control
+	var geometry := {}
+	var result := {}
+
+	func _process(_delta: float) -> void:
+		if visible and not result.is_empty():
+			queue_redraw()
+
+	func _draw() -> void:
+		if result.is_empty() or not is_instance_valid(grid) or not grid.is_visible_in_tree():
+			return
+		var projection := get_global_transform_with_canvas().affine_inverse() * grid.get_global_transform_with_canvas()
+		var pitch: Vector2 = geometry["cell"]
+		var origin: Vector2 = geometry["origin"]
+		var font := get_theme_default_font()
+		for placement in result["placements"]:
+			var color := KEEP
+			match placement["change"]:
+				"add": color = ADD
+				"move": color = MOVE
+			for cell in placement["cells"]:
+				var rect := projection * Rect2(origin + Vector2(cell) * pitch, pitch)
+				draw_rect(rect.grow(-1), Color(color, 0.13 if color == KEEP else 0.32))
+				draw_rect(rect.grow(-1), Color(color, 0.7), false, 1.0)
+			if placement.has("move_number"):
+				var cell: Vector2i = placement["cells"][0]
+				var rect := projection * Rect2(origin + Vector2(cell) * pitch, pitch)
+				var text := "%d" % placement["move_number"]
+				var size := clampi(roundi(rect.size.y * 0.55), 10, 20)
+				var baseline := rect.position + Vector2(4, font.get_ascent(size) + 2)
+				draw_string_outline(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 4, Color.BLACK)
+				draw_string(font, baseline, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+		for placement in result["removed"]:
+			for cell in placement["cells"]:
+				var rect := (projection * Rect2(origin + Vector2(cell) * pitch, pitch)).grow(-3)
+				var corner := rect.position + Vector2(0, rect.size.y)
+				draw_line(corner, corner + Vector2(rect.size.x * 0.34, -rect.size.y * 0.34), REMOVE, 3.0, true)
+
+
+signal sort_profile_changed
+signal sort_cleared
+
+var _sort_ghost: InventoryGhost
+var _sort_panel: PanelContainer
+var _sort_profile_button: Button
+var _sort_status: Label
+var _sort_moves: RichTextLabel
+
+
 var corner := 0
 var font_scale := 1.0        # settings: text size
 var _base_fs := 0
@@ -205,6 +259,104 @@ func _init() -> void:
 	_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_marks)
 
+	_init_sort_preview()
+
+
+func _init_sort_preview() -> void:
+	_sort_ghost = InventoryGhost.new()
+	_sort_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_sort_ghost)
+
+	_sort_panel = _make_panel()
+	var content := VBoxContainer.new()
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sort_panel.add_child(content)
+
+	var controls := HBoxContainer.new()
+	controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(controls)
+	var title := Label.new()
+	title.text = "Optimize inventory"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controls.add_child(title)
+	_sort_profile_button = Button.new()
+	_sort_profile_button.focus_mode = Control.FOCUS_NONE
+	_sort_profile_button.pressed.connect(func(): sort_profile_changed.emit())
+	controls.add_child(_sort_profile_button)
+	var clear := Button.new()
+	clear.text = "Clear (F6)"
+	clear.focus_mode = Control.FOCUS_NONE
+	clear.pressed.connect(func(): sort_cleared.emit())
+	controls.add_child(clear)
+
+	_sort_status = Label.new()
+	_sort_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(_sort_status)
+	_sort_moves = RichTextLabel.new()
+	_sort_moves.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(_sort_moves)
+	add_child(_sort_panel)
+	clear_sort()
+
+
+func show_sort(grid: Control, geometry: Dictionary, profile: String, result: Dictionary, searching := false) -> void:
+	_sort_panel.show()
+	_sort_ghost.grid = grid
+	_sort_ghost.geometry = geometry
+	_sort_profile_button.text = "Level" if profile == "highest_level" else "Power"
+	_sort_profile_button.disabled = searching
+	var ready := result.has("placements")
+	_sort_ghost.result = result if ready else {}
+	_sort_ghost.visible = ready
+	var moves: PackedStringArray = result.get("moves", PackedStringArray())
+	_sort_moves.visible = not moves.is_empty()
+	if searching:
+		_sort_status.text = "Searching inventory…"
+	elif ready:
+		_sort_status.text = "Estimated power %+.1f   ·   Total level %+d" % [result["score_delta"], result["level_delta"]]
+		if _sort_moves.visible:
+			_sort_status.text += "\nGreen: add   ·   Blue: move   ·   Red: stow"
+			_sort_moves.text = "\n".join(moves)
+			_sort_moves.scroll_to_line(0)
+		else:
+			_sort_status.text += "\nNo improvement found within the search budget."
+	else:
+		_sort_status.text = result.get("error", "")
+	_sort_panel.reset_size()
+	_place_sort()
+
+
+func clear_sort() -> void:
+	_sort_panel.hide()
+	_sort_ghost.hide()
+	_sort_ghost.grid = null
+	_sort_ghost.result = {}
+	_sort_ghost.queue_redraw()
+
+
+func _place_sort() -> void:
+	if not _sort_panel.visible:
+		return
+	var screen := get_viewport().get_visible_rect().size
+	var grid_rect := Marks.card_rect(_sort_ghost.grid)
+	var width := clampf(screen.x - 16.0, 0.0, 350.0)
+	var move_height := minf(minf(170.0, screen.y * 0.28), _sort_moves.text.get_slice_count("\n") * 45.0)
+	if _sort_panel.custom_minimum_size.x != width or _sort_moves.custom_minimum_size.y != move_height:
+		_sort_panel.custom_minimum_size.x = width
+		_sort_moves.custom_minimum_size.y = move_height
+		_sort_panel.reset_size()
+	var panel_size := _sort_panel.size
+	var target := Vector2(grid_rect.end.x + 8.0, grid_rect.position.y)
+	if grid_rect.size == Vector2.ZERO:
+		target = Vector2(screen.x - panel_size.x - 8.0, screen.y - panel_size.y - 8.0)
+	elif target.x + panel_size.x > screen.x - 8.0:
+		target.x = grid_rect.position.x - panel_size.x - 8.0
+		if target.x < 8.0:
+			target = Vector2(grid_rect.position.x, grid_rect.end.y + 8.0)
+			if target.y + panel_size.y > screen.y - 8.0:
+				target.y = grid_rect.position.y - panel_size.y - 8.0
+	_sort_panel.position = target.clamp(Vector2(8, 8), (screen - panel_size - Vector2(8, 8)).max(Vector2(8, 8)))
+
 
 func _ready() -> void:
 	_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -243,7 +395,8 @@ func _label(width: float) -> RichTextLabel:
 func set_font_scale(f: float) -> void:
 	font_scale = clampf(f, 0.6, 2.0)
 	for l in find_children("*", "RichTextLabel", true, false):
-		_apply_fs(l)
+		if l.has_meta("dbo_w"):
+			_apply_fs(l)
 	_marks.font_scale = font_scale
 	_marks.queue_redraw()
 	for pnl in [_panel, _hover_panel, _scale_panel, _battle_panel, _stats_panel]:
@@ -356,6 +509,7 @@ var _last_real := 0.0
 
 
 func _process(_delta: float) -> void:
+	_place_sort()
 	# Real time, not game time: the game sets time_scale to 0 while paused.
 	var now := Time.get_ticks_msec() / 1000.0
 	var delta := clampf(now - _last_real, 0.0, 0.5) if _last_real > 0.0 else 0.0
@@ -636,7 +790,7 @@ class SettingsLayer extends CanvasLayer:
 			_pages.append(page)
 		box.add_child(HSeparator.new())
 		var keys := Label.new()
-		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list"
+		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list\nF6: optimize inventory / clear preview"
 		keys.add_theme_color_override("font_color", Color("#8a8a8a"))
 		box.add_child(keys)
 		_fly.visible = false

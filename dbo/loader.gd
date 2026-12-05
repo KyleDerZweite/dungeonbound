@@ -1,12 +1,13 @@
 extends Node
 # Dungeonbound overlay loader. This is the autoload override.cfg points at; it
 # starts the overlay (main.gd) and reloads it while the game runs:
-#   - automatically when any dbo/*.gd file changes on disk
+#   - automatically when a watched overlay script changes on disk
 #   - manually with F5
 # If a new version fails to load, the old overlay keeps running and the error
 # from Godot's log is shown in a small panel.
 
-const FILES := ["main.gd", "state.gd", "score.gd", "ui.gd"]
+# Reload dependencies before the scripts that preload them.
+const FILES := ["state.gd", "score.gd", "autosorter/snapshot.gd", "autosorter/solver.gd", "ui.gd", "main.gd"]
 const CHECK_EVERY := 1.0
 
 var _overlay: Node = null
@@ -73,7 +74,7 @@ func _reload(announce: bool) -> void:
 		await get_tree().process_frame
 		await get_tree().process_frame
 		# Reload the existing (cached) scripts in place: dependencies first, then main.
-		for f in ["state.gd", "score.gd", "ui.gd", "main.gd"]:
+		for f in FILES:
 			var sc = load("res://dbo/" + f)
 			if sc == null or not (sc is GDScript):
 				_fail("could not load " + f)
