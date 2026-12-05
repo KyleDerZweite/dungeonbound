@@ -180,24 +180,36 @@ static func _call1(o, method: String, arg):
 
 
 ## Equipment rows the run has not opened yet ("Unlocks at Floor N"). Global.equip_rows_open(char)
-## counts open rows from the top, including bought ones; Roguelite.row_unlock_floor(row) is the
-## per-row fallback. Returns the set of locked row indexes.
+## only counts the character's base and bought rows; floor progress opens more rows on top, reported
+## by Roguelite.open_equip_rows(floor) and per row by Roguelite.row_unlock_floor(row). A row is open
+## when any of these sources opens it. Returns the set of locked row indexes.
 static func _locked_rows(root: Node, rows: int, char_id: String) -> Dictionary:
-	var locked := {}
 	var global := root.get_node_or_null("Global")
-	var open = _call1(global, "equip_rows_open", char_id)
-	if State.is_num(open) and int(open) > 0:
-		for y in range(int(open), rows):
-			locked[y] = true
-		return locked
 	var roguelite := root.get_node_or_null("Roguelite")
+	var open_count := 0
+	var known := false
+	var bought = _call1(global, "equip_rows_open", char_id)
+	if State.is_num(bought) and int(bought) > 0:
+		open_count = int(bought)
+		known = true
 	var floor_number = State.p(State.p(global, "current_run"), "floor_number")
-	if not State.is_num(floor_number):
-		return locked
+	if State.is_num(floor_number):
+		var by_floor = _call1(roguelite, "open_equip_rows", int(floor_number))
+		if State.is_num(by_floor) and int(by_floor) > 0:
+			open_count = maxi(open_count, int(by_floor))
+			known = true
+	var locked := {}
 	for y in rows:
-		var unlock = _call1(roguelite, "row_unlock_floor", y)
-		if State.is_num(unlock) and int(unlock) > int(floor_number):
-			locked[y] = true
+		if y < open_count:
+			continue
+		var unlock = _call1(roguelite, "row_unlock_floor", y) if State.is_num(floor_number) else null
+		if State.is_num(unlock):
+			known = true
+			if int(unlock) <= int(floor_number):
+				continue
+		elif not known:
+			continue
+		locked[y] = true
 	return locked
 
 
