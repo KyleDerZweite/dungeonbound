@@ -18,14 +18,6 @@ static func crawl(root: Node) -> Control:
 	return null
 
 
-## False in Co-op unless this player is the host and the player allowed Co-op automation.
-static func coop_allowed(root: Node, allow_coop: bool) -> bool:
-	var coop := root.get_node_or_null("Coop")
-	if coop == null or not coop.has_method("is_active") or not bool(coop.call("is_active")):
-		return true
-	return allow_coop and coop.has_method("is_host") and bool(coop.call("is_host"))
-
-
 ## Draft runs make every pick part of the draft strategy, so Auto-Pick stays out of them.
 static func draft_run(root: Node) -> bool:
 	var global := root.get_node_or_null("Global")

@@ -38,7 +38,7 @@ const SETTINGS_DEFAULTS := {
 	"shown": true, "corner": 0, "predict": true, "sudden": true, "scaling": false, "wheel": true, "gamble": true,
 	"char_select": false, "text_size": 1.0, "compact": false, "tab": 0,
 	"scores": false, "score_badges": false, "auto_battle_start": false,
-	"auto_collect": false, "auto_pick": false, "auto_continue": false, "auto_coop": false,
+	"auto_collect": false, "auto_pick": false, "auto_continue": false,
 	# Recommendations ("recs" switches them all off, keeping each one's own setting).
 	# Off by default: they're opinions, players opt in per screen.
 	"recs": true, "shop": false, "afford_only": true, "loot": false, "weakest": false, "hover": false,
@@ -460,11 +460,11 @@ func apply_sort() -> void:
 		ui.sort_notice("Nothing to apply. Press F6 for a fresh preview.")
 		return
 	var root := get_tree().root
-	var reason := InventoryApply.blocked_reason(root, _sort_data["inventory"], _on("auto_coop"))
+	var reason := InventoryApply.blocked_reason(root, _sort_data["inventory"])
 	if not reason.is_empty():
 		ui.sort_notice(reason)
 		return
-	var outcome := InventoryApply.apply(root, _sort_data, _sort_snapshot, _sort_result, _on("auto_coop"))
+	var outcome := InventoryApply.apply(root, _sort_data, _sort_snapshot, _sort_result)
 	if outcome.has("ok"):
 		_clear_sort()
 		_dirty = true
@@ -1378,10 +1378,6 @@ func _tick_automation(real: float) -> void:
 	var root := get_tree().root
 	var screen := Auto.crawl(root)
 	if screen == null or settings_ui.is_open() or Auto.blocked(root):
-		_auto_arm({}, step)
-		return
-	if not Auto.coop_allowed(root, _on("auto_coop")):
-		_auto_pause("Co-op: automation runs only for the host with \"also in Co-op\" on.")
 		_auto_arm({}, step)
 		return
 	var global := root.get_node_or_null("Global")

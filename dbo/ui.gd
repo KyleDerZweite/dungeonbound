@@ -702,7 +702,6 @@ class SettingsLayer extends CanvasLayer:
 		["auto_collect", "Auto-Collect drops (CLAIM ALL)"],
 		["auto_pick", "Smart Auto-Pick (BEST option)"],
 		["auto_continue", "Auto-Continue after loot"],
-		["auto_coop", "also in Co-op (host only)", 1],
 		["sudden", "Sudden death timer"],
 		["scaling", "Scaling items list"],
 		["wheel", "Wheel of fortune odds"],
