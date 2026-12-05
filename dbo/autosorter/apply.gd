@@ -3,8 +3,7 @@ extends RefCounted
 # Uses only the game's own code paths:
 #   1. SaveManager.inventory_block(inv) snapshots the board first.
 #   2. The real "TRANSFER ALL TO INVENTORY" button's pressed handler empties the combat grid.
-#   3. One public inventory.gd method that places a placement on a grid at an origin and rotation
-#      puts every target piece back (found by its argument names, see _place_method).
+#   3. inventory.gd's move(placement, grid, origin, rot) puts every target piece on the combat grid.
 #   4. After every step the live placements are checked. Any mismatch restores the snapshot with
 #      SaveManager.restore_inventory_block(inv, block, char_id).
 # Nothing here writes to placements, seals or stats directly.
@@ -12,6 +11,7 @@ extends RefCounted
 const S = preload("res://dbo/state.gd")
 const Auto = preload("res://dbo/auto.gd")
 const COMBAT_GRID := 0
+const MOVE_METHOD := "move"
 const TRANSFER_ALL_TEXT := "TRANSFER ALL TO INVENTORY"
 
 
@@ -37,8 +37,8 @@ static func blocked_reason(root: Window, inventory) -> String:
 		return "SaveManager snapshot methods are missing, so Apply cannot roll back."
 	if _transfer_button(root) == null:
 		return "The TRANSFER ALL TO INVENTORY button is not available."
-	if _place_method(inventory).is_empty():
-		return "No inventory placement method found. Press F9 and send the dump."
+	if not _has_move(inventory):
+		return "inventory.move() is missing (game update?). Press F9 and send the dump."
 	return ""
 
 
@@ -80,58 +80,25 @@ static func _run(root: Window, inv, targets: Array) -> String:
 	for p in _placements(inv):
 		if _grid_of(p) == COMBAT_GRID:
 			return "TRANSFER ALL left pieces on the board (inventory full?)."
-	var method := _place_method(inv)
 	for t in targets:
 		var placement = _find(inv, t["item"])
 		if placement == null:
 			return "Lost track of %s after the transfer." % S.name_of(t["item"])
-		var args: Array = []
-		for kind in method["args"]:
-			match kind:
-				"placement": args.append(placement)
-				"grid": args.append(COMBAT_GRID)
-				"origin": args.append(Vector2i(t["x"], t["y"]))
-				"rot": args.append(t["rot"])
-		inv.callv(method["name"], args)
-		if not _placed_at(inv, t):
+		var moved = inv.call(MOVE_METHOD, placement, COMBAT_GRID, Vector2i(t["x"], t["y"]), int(t["rot"]))
+		if moved != true or not _placed_at(inv, t):
 			return "The game refused to place %s at (%d, %d)." % [S.name_of(t["item"]), t["x"] + 1, t["y"] + 1]
 	return ""
 
 
-## One public inventory method whose arguments are exactly a placement, a grid, an origin and a
-## rotation (matched by name). Returns {name, args: [kind...]} or {} if none or several match.
-static func _place_method(inv) -> Dictionary:
+## inventory.gd's move(placement: Dictionary, grid: int, origin: Vector2i, rot: int) -> bool,
+## confirmed by the F9 dump. Checked by name and argument count so a game update fails closed.
+static func _has_move(inv) -> bool:
 	if typeof(inv) != TYPE_OBJECT or not is_instance_valid(inv):
-		return {}
-	var found: Array = []
+		return false
 	for m in inv.get_method_list():
-		var name := String(m.name)
-		if name.begins_with("_") or name.begins_with("can_") or name.begins_with("is_") or name.begins_with("has_"):
-			continue
-		var kinds: Array = []
-		for a in m.args:
-			kinds.append(_arg_kind(String(a.name)))
-		if kinds.size() == 4 and not kinds.has("") and kinds.count("placement") == 1 and kinds.count("grid") == 1 \
-				and kinds.count("origin") == 1 and kinds.count("rot") == 1:
-			found.append({"name": name, "args": kinds})
-	if found.size() != 1:
-		if found.size() > 1:
-			print("[DBO] apply: several placement methods match, refusing: ", found)
-		return {}
-	return found[0]
-
-
-static func _arg_kind(arg: String) -> String:
-	var a := arg.trim_prefix("_").to_lower()
-	if a in ["placement", "entry", "from", "source", "src", "piece"]:
-		return "placement"
-	if a in ["grid", "to_grid", "target_grid", "grid_index"]:
-		return "grid"
-	if a in ["origin", "cell", "pos", "at", "coord"]:
-		return "origin"
-	if a in ["rot", "rotation", "r"]:
-		return "rot"
-	return ""
+		if String(m.name) == MOVE_METHOD:
+			return m.args.size() == 4
+	return false
 
 
 static func _save_manager(root: Node) -> Node:
