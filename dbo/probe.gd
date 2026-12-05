@@ -3,7 +3,9 @@ extends Node
 # "F9 state dumps" debug setting is on).
 # Writes text dumps next to the game exe. Changes no game state.
 #   - Every time you press F9 -> dbo_dump_f9_<time>.txt: all autoloads, the open screen(s), and the scene tree
+#   - F9 also lists the active inventory object's methods/signals and what the "TRANSFER ALL TO INVENTORY" button calls
 
+const State = preload("res://dbo/state.gd")
 const MAX_DEPTH := 3      # how deep to follow objects/arrays/dicts
 const MAX_ITEMS := 5      # sample size for arrays/dicts
 const MAX_LINE := 400     # truncate long lines
@@ -62,6 +64,10 @@ func _dump(tag: String) -> void:
 			_dump_vars(n, 1, "  ")
 
 	if tag != "menu":
+		_dump_inventory_api()
+		_dump_transfer_all_button()
+
+	if tag != "menu":
 		_w("")
 		_w("==================== SCENE TREE ====================")
 		_dump_tree(get_tree().root, 0)
@@ -114,6 +120,74 @@ func _dump_api(obj: Object) -> void:
 		if String(m.name).begins_with("@"):
 			continue
 		_w("  func %s(%s)" % [m.name, _args(m.args)])
+
+
+# ---------- active inventory object + TRANSFER ALL button (F9 only) ----------
+
+const TRANSFER_ALL_TEXT := "TRANSFER ALL TO INVENTORY"
+
+
+func _dump_inventory_api() -> void:
+	var root := get_tree().root
+	var g := root.get_node_or_null("Global")
+	var run = State.p(g, "current_run")
+	var char_id := str(State.p(run, "character_id", State.p(g, "selected_character_id", "")))
+	var inv = State.inventory_of(root, char_id)
+	_w("")
+	_w("==================== INVENTORY OBJECT (char_id=%s) ====================" % char_id)
+	if typeof(inv) != TYPE_OBJECT or inv == null:
+		_w("  inventory not found (got %s)" % type_string(typeof(inv)))
+		return
+	_w("  %s" % _desc(inv))
+	# Filter out what every Object/RefCounted/Resource already has.
+	var base := {}
+	for m in ClassDB.class_get_method_list(inv.get_class()):
+		base[m.name] = true
+	var base_sigs := {}
+	for sig in ClassDB.class_get_signal_list(inv.get_class()):
+		base_sigs[sig.name] = true
+	_w("-- signals --")
+	for sig in inv.get_signal_list():
+		if not base_sigs.has(sig.name):
+			_w("  signal %s(%s)" % [sig.name, _args(sig.args)])
+	_w("-- methods --")
+	for m in inv.get_method_list():
+		if base.has(m.name) or String(m.name).begins_with("@"):
+			continue
+		_w("  func %s(%s) -> %s" % [m.name, _args(m.args), type_string(m.get("return", {}).get("type", TYPE_NIL))])
+
+
+func _dump_transfer_all_button() -> void:
+	_w("")
+	_w("==================== '%s' BUTTON ====================" % TRANSFER_ALL_TEXT)
+	var found: Array = []
+	_find_transfer_buttons(get_tree().root, found)
+	if found.is_empty():
+		_w("  not found (open the screen that shows it, then press F9)")
+	for b in found:
+		_w("  %s  path=%s  vis=%s dis=%s" % [_desc(b), b.get_path(), b.is_visible_in_tree(), b.disabled])
+		var conns: Array = b.get_signal_connection_list("pressed")
+		if conns.is_empty():
+			_w("    pressed: no connections")
+		for c in conns:
+			var cb: Callable = c.callable
+			var target = cb.get_object()
+			var where := _desc(target) if target else "<none>"
+			if target is Node:
+				where += " path=%s" % target.get_path()
+			if target and target.get_script():
+				where += " script=%s" % target.get_script().resource_path
+			_w("    pressed -> %s.%s  flags=%d  bound=%s" % [where, cb.get_method(), c.flags, cb.get_bound_arguments()])
+
+
+func _find_transfer_buttons(n: Node, out: Array) -> void:
+	if n is BaseButton:
+		var txt := str(n.get("text")).to_upper().strip_edges()
+		var under_header := String(n.get_parent().name) == "EquipmentHeaderRow" if n.get_parent() else false
+		if txt == TRANSFER_ALL_TEXT or (under_header and txt.contains("TRANSFER ALL")):
+			out.append(n)
+	for c in n.get_children():
+		_find_transfer_buttons(c, out)
 
 
 func _args(args: Array) -> String:
