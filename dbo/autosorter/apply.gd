@@ -1,5 +1,5 @@
 extends RefCounted
-# 1-Click Apply for the F6 inventory preview (Solo-PvE only).
+# 1-Click Apply for the F6 inventory preview (Solo-PvE, or Co-op with "also in Co-op" on).
 # Uses only the game's own code paths:
 #   1. SaveManager.inventory_block(inv) snapshots the board first.
 #   2. The real "TRANSFER ALL TO INVENTORY" button's pressed handler empties the combat grid.
@@ -16,10 +16,10 @@ const TRANSFER_ALL_TEXT := "TRANSFER ALL TO INVENTORY"
 
 
 ## Why Apply is not allowed right now, or "" when it is.
-static func blocked_reason(root: Window, inventory) -> String:
+static func blocked_reason(root: Window, inventory, allow_coop := false) -> String:
 	var coop := root.get_node_or_null("Coop")
-	if S.call0(coop, "is_active") == true:
-		return "Apply works in Solo-PvE only (Co-op is active)."
+	if S.call0(coop, "is_active") == true and not allow_coop:
+		return "Apply is off in Co-op (enable \"also in Co-op\" in DBO → General)."
 	var global := root.get_node_or_null("Global")
 	if S.call0(global, "in_daily_run") == true:
 		return "Apply is off in Daily runs."
@@ -45,9 +45,9 @@ static func blocked_reason(root: Window, inventory) -> String:
 ## Applies result["placements"] (from solver.gd) to the live inventory.
 ## data = InventorySnapshot.source(), snapshot = InventorySnapshot.capture().
 ## Returns {"ok": true} or {"error": String, "restored": bool}.
-static func apply(root: Window, data: Dictionary, snapshot: Dictionary, result: Dictionary) -> Dictionary:
+static func apply(root: Window, data: Dictionary, snapshot: Dictionary, result: Dictionary, allow_coop := false) -> Dictionary:
 	var inv = data["inventory"]
-	var reason := blocked_reason(root, inv)
+	var reason := blocked_reason(root, inv, allow_coop)
 	if not reason.is_empty():
 		return {"error": reason, "restored": false}
 	var saver := _save_manager(root)

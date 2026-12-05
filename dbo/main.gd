@@ -460,11 +460,11 @@ func apply_sort() -> void:
 		ui.sort_notice("Nothing to apply. Press F6 for a fresh preview.")
 		return
 	var root := get_tree().root
-	var reason := InventoryApply.blocked_reason(root, _sort_data["inventory"])
+	var reason := InventoryApply.blocked_reason(root, _sort_data["inventory"], _on("auto_coop"))
 	if not reason.is_empty():
 		ui.sort_notice(reason)
 		return
-	var outcome := InventoryApply.apply(root, _sort_data, _sort_snapshot, _sort_result)
+	var outcome := InventoryApply.apply(root, _sort_data, _sort_snapshot, _sort_result, _on("auto_coop"))
 	if outcome.has("ok"):
 		_clear_sort()
 		_dirty = true
