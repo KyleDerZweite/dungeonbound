@@ -156,12 +156,8 @@ class InventoryGhost extends Control:
 				draw_line(corner, corner + Vector2(rect.size.x * 0.34, -rect.size.y * 0.34), REMOVE, 3.0, true)
 
 
-signal sort_profile_changed
-signal sort_cleared
-
 var _sort_ghost: InventoryGhost
 var _sort_panel: PanelContainer
-var _sort_profile_button: Button
 var _sort_status: Label
 var _sort_moves: RichTextLabel
 
@@ -272,22 +268,9 @@ func _init_sort_preview() -> void:
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sort_panel.add_child(content)
 
-	var controls := HBoxContainer.new()
-	controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_child(controls)
 	var title := Label.new()
-	title.text = "Optimize inventory"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	controls.add_child(title)
-	_sort_profile_button = Button.new()
-	_sort_profile_button.focus_mode = Control.FOCUS_NONE
-	_sort_profile_button.pressed.connect(func(): sort_profile_changed.emit())
-	controls.add_child(_sort_profile_button)
-	var clear := Button.new()
-	clear.text = "Clear (F6)"
-	clear.focus_mode = Control.FOCUS_NONE
-	clear.pressed.connect(func(): sort_cleared.emit())
-	controls.add_child(clear)
+	title.text = "Inventory preview (F6 to clear)"
+	content.add_child(title)
 
 	_sort_status = Label.new()
 	_sort_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -299,12 +282,10 @@ func _init_sort_preview() -> void:
 	clear_sort()
 
 
-func show_sort(grid: Control, geometry: Dictionary, profile: String, result: Dictionary, searching := false) -> void:
+func show_sort(grid: Control, geometry: Dictionary, result: Dictionary, searching := false) -> void:
 	_sort_panel.show()
 	_sort_ghost.grid = grid
 	_sort_ghost.geometry = geometry
-	_sort_profile_button.text = "Level" if profile == "highest_level" else "Power"
-	_sort_profile_button.disabled = searching
 	var ready := result.has("placements")
 	_sort_ghost.result = result if ready else {}
 	_sort_ghost.visible = ready
@@ -313,7 +294,7 @@ func show_sort(grid: Control, geometry: Dictionary, profile: String, result: Dic
 	if searching:
 		_sort_status.text = "Searching inventory…"
 	elif ready:
-		_sort_status.text = "Estimated power %+.1f   ·   Total level %+d" % [result["score_delta"], result["level_delta"]]
+		_sort_status.text = "Estimated power %+.1f   ·   Items %+d" % [result["score_delta"], result["item_delta"]]
 		if _sort_moves.visible:
 			_sort_status.text += "\nGreen: add   ·   Blue: move   ·   Red: stow"
 			_sort_moves.text = "\n".join(moves)

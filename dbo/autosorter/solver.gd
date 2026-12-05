@@ -1,27 +1,24 @@
 extends RefCounted
 
-const POWER := "build_power"
-const LEVEL := "highest_level"
 const DIRECTIONS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const BUDGET_MS := 180
 const SEARCH_ROUNDS := 64
+const SCORE_EPSILON := 0.00001
 
 var _items: Dictionary
 var _valid: Dictionary
 var _size: Vector2i
-var _profile: String
 var _deadline: int
 
 
 ## Each solver instance runs on copied inventory data and can run off the main thread.
-func solve(input: Dictionary, profile: String, budget_ms := BUDGET_MS) -> Dictionary:
+func solve(input: Dictionary, budget_ms := BUDGET_MS) -> Dictionary:
 	var start := Time.get_ticks_usec()
 	var budget := maxi(budget_ms, 0) * 1000
 	_deadline = start + budget
 	_items = {}
 	_valid = input["valid_cells"]
 	_size = input["size"]
-	_profile = profile
 
 	var current := {}
 	var occupied := {}
@@ -34,10 +31,10 @@ func solve(input: Dictionary, profile: String, budget_ms := BUDGET_MS) -> Dictio
 			movable.append(id)
 		if item["container"] != "combat":
 			continue
-		var placement := _placement(item, Vector2i(item["x"], item["y"]), item["rot"])
+		var placement := _placement(item["shape_cells"][item["rot"]], Vector2i(item["x"], item["y"]), item["rot"])
 		if placement.is_empty() or not _fits(placement, occupied):
 			return {"error": "The current loadout does not fit the detected inventory grid."}
-		_put(current, occupied, placement)
+		_put(current, occupied, id, placement)
 		if not item["movable"]:
 			fixed[id] = placement
 
@@ -45,13 +42,26 @@ func solve(input: Dictionary, profile: String, budget_ms := BUDGET_MS) -> Dictio
 	var best := current
 	var best_value := baseline
 	var candidates := {}
-	movable.sort_custom(func(a, b): return _priority(a) > _priority(b))
+	var area := {}
+	var density := {}
+	for id in movable:
+		var item: Dictionary = _items[id]
+		area[id] = item["shape_cells"][0].size()
+		density[id] = float(item["base_score"]) / area[id]
+	movable.sort_custom(func(a, b):
+		return a < b if density[a] == density[b] else density[a] > density[b])
 	# Reserve search time even when there are more candidates than we can enumerate.
 	var enumeration_deadline := start + budget / 2.0
+	# Placement geometry is shared by pieces with the same shape and starting rotation.
+	var by_shape := {}
 	for id in movable:
 		if Time.get_ticks_usec() >= enumeration_deadline:
 			break
-		candidates[id] = _placements(_items[id], enumeration_deadline)
+		var item: Dictionary = _items[id]
+		var key := [item["shape_cells"], item["rot"]]
+		if not by_shape.has(key):
+			by_shape[key] = _placements(item["shape_cells"], item["rot"], enumeration_deadline)
+		candidates[id] = by_shape[key]
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 70241
@@ -62,8 +72,15 @@ func solve(input: Dictionary, profile: String, budget_ms := BUDGET_MS) -> Dictio
 		var seed_layout: Dictionary
 		if round_index == 0:
 			seed_layout = current
-		elif round_index == 1:
+		elif round_index <= 2:
 			seed_layout = fixed
+			if round_index == 2:
+				# Give large pieces a chance before small pieces split up the free space.
+				order = movable.duplicate()
+				order.sort_custom(func(a, b):
+					if area[a] != area[b]:
+						return area[a] > area[b]
+					return a < b if density[a] == density[b] else density[a] > density[b])
 		else:
 			seed_layout = best.duplicate()
 			var removable := best.keys().filter(func(id): return not fixed.has(id))
@@ -86,19 +103,13 @@ func _expired() -> bool:
 	return Time.get_ticks_usec() >= _deadline
 
 
-func _priority(id: int) -> float:
-	var item: Dictionary = _items[id]
-	var score: float = item["level"] if _profile == LEVEL else item["base_score"]
-	return score / item["shape_cells"][0].size()
-
-
-func _placements(item: Dictionary, deadline: float) -> Array:
+func _placements(shapes: Array, current_rot: int, deadline: float) -> Array:
 	var result: Array = []
 	var seen := {}
 	for quarter_turn in 4:
 		# Prefer the current orientation when a symmetric shape covers the same cells.
-		var rot := posmod(int(item["rot"]) + quarter_turn, 4)
-		var shape: Array = item["shape_cells"][rot]
+		var rot := posmod(current_rot + quarter_turn, 4)
+		var shape: Array = shapes[rot]
 		var key := shape.duplicate()
 		key.sort()
 		if seen.has(key):
@@ -113,16 +124,16 @@ func _placements(item: Dictionary, deadline: float) -> Array:
 			for x in range(-low.x, _size.x - high.x):
 				if Time.get_ticks_usec() >= deadline:
 					return result
-				var placement := _placement(item, Vector2i(x, y), rot)
+				var placement := _placement(shape, Vector2i(x, y), rot)
 				if not placement.is_empty():
 					result.append(placement)
 	return result
 
 
-func _placement(item: Dictionary, origin: Vector2i, rot: int) -> Dictionary:
+func _placement(shape: Array, origin: Vector2i, rot: int) -> Dictionary:
 	var cells: Array[Vector2i] = []
 	var covered := {}
-	for offset in item["shape_cells"][rot]:
+	for offset in shape:
 		var cell: Vector2i = origin + offset
 		if not _valid.has(cell):
 			return {}
@@ -136,7 +147,7 @@ func _placement(item: Dictionary, origin: Vector2i, rot: int) -> Dictionary:
 			var neighbor: Vector2i = cell + DIRECTIONS[side]
 			if _valid.has(neighbor) and not covered.has(neighbor):
 				border[neighbor] = int(border.get(neighbor, 0)) | (1 << side)
-	return {"item_id": item["item_id"], "x": origin.x, "y": origin.y,
+	return {"x": origin.x, "y": origin.y,
 		"rot": rot, "cells": cells, "border": border}
 
 
@@ -147,8 +158,7 @@ func _fits(placement: Dictionary, occupied: Dictionary) -> bool:
 	return true
 
 
-func _put(layout: Dictionary, occupied: Dictionary, placement: Dictionary) -> void:
-	var id: int = placement["item_id"]
+func _put(layout: Dictionary, occupied: Dictionary, id: int, placement: Dictionary) -> void:
 	layout[id] = placement
 	for cell in placement["cells"]:
 		occupied[cell] = id
@@ -157,8 +167,8 @@ func _put(layout: Dictionary, occupied: Dictionary, placement: Dictionary) -> vo
 func _fill(seed_layout: Dictionary, order: Array, candidates: Dictionary) -> Dictionary:
 	var layout := {}
 	var occupied := {}
-	for placement in seed_layout.values():
-		_put(layout, occupied, placement)
+	for id in seed_layout:
+		_put(layout, occupied, id, seed_layout[id])
 	for id in order:
 		if _expired():
 			break
@@ -166,26 +176,35 @@ func _fill(seed_layout: Dictionary, order: Array, candidates: Dictionary) -> Dic
 			continue
 		var item: Dictionary = _items[id]
 		var choice := {}
-		var value := [0.0, 0, 0]
+		var value := []
 		var neighbor_counts := {}
 		for placement in candidates[id]:
 			if _expired():
 				break
 			if not _fits(placement, occupied):
 				continue
-			var power: float = item["base_score"] + _adjacency_gain(placement, layout, occupied, neighbor_counts)
-			var proposal := [power, item["level"], _stability(item, placement)]
-			if _better(proposal, value):
+			var power: float = item["base_score"] + _adjacency_gain(item, placement, layout, occupied, neighbor_counts)
+			if power < -SCORE_EPSILON:
+				continue
+			# For equal gain, prefer placements that touch walls or other items.
+			var proposal := [power, -_open_neighbors(placement, occupied), _stability(item, placement)]
+			if choice.is_empty() or _better(proposal, value):
 				choice = placement
 				value = proposal
 		if not choice.is_empty():
-			_put(layout, occupied, choice)
+			_put(layout, occupied, id, choice)
 	return {"layout": layout, "value": _measure(layout, occupied)}
 
 
-func _adjacency_gain(placement: Dictionary, layout: Dictionary, occupied: Dictionary, counts: Dictionary) -> float:
-	var id: int = placement["item_id"]
-	var item: Dictionary = _items[id]
+func _open_neighbors(placement: Dictionary, occupied: Dictionary) -> int:
+	var count := 0
+	for cell in placement["border"]:
+		if not occupied.has(cell):
+			count += 1
+	return count
+
+
+func _adjacency_gain(item: Dictionary, placement: Dictionary, layout: Dictionary, occupied: Dictionary, counts: Dictionary) -> float:
 	var rules: Dictionary = item["adjacency"]
 	var touches := _touches(placement, occupied)
 	var own_matches := 0
@@ -239,16 +258,14 @@ func _bonus(rule: Dictionary, count: int) -> float:
 
 func _measure(layout: Dictionary, occupied: Dictionary) -> Array:
 	var power := 0.0
-	var level := 0
 	var stability := 0
 	for id in layout:
 		var item: Dictionary = _items[id]
 		var placement: Dictionary = layout[id]
 		var rule: Dictionary = item["adjacency"]
 		power += float(item["base_score"]) + _bonus(rule, _matching_neighbors(rule, placement, occupied))
-		level += int(item["level"])
 		stability += _stability(item, placement)
-	return [power, level, stability]
+	return [power, layout.size(), stability]
 
 
 func _stability(item: Dictionary, placement: Dictionary) -> int:
@@ -263,13 +280,10 @@ func _same_position(a: Dictionary, b: Dictionary) -> bool:
 
 func _better(a: Array, b: Array) -> bool:
 	var power_diff: float = a[0] - b[0]
-	var level_diff: int = a[1] - b[1]
-	if _profile == LEVEL and level_diff != 0:
-		return level_diff > 0
-	if absf(power_diff) > 0.00001:
+	if absf(power_diff) > SCORE_EPSILON:
 		return power_diff > 0.0
-	if level_diff != 0:
-		return level_diff > 0
+	if a[1] != b[1]:
+		return a[1] > b[1]
 	return a[2] > b[2]
 
 
@@ -282,11 +296,13 @@ func _result(current: Dictionary, best: Dictionary, baseline: Array, value: Arra
 		if not best.has(id):
 			var old: Dictionary = current[id].duplicate()
 			old.erase("border")
+			old["item_id"] = id
 			removed.append(old)
 			moves.append("Stow %s from (%d, %d)" % [_items[id]["display_name"], old["x"] + 1, old["y"] + 1])
 	for id in best:
 		var target: Dictionary = best[id].duplicate()
 		target.erase("border")
+		target["item_id"] = id
 		var item: Dictionary = _items[id]
 		target["change"] = "keep"
 		if not current.has(id):
@@ -302,4 +318,4 @@ func _result(current: Dictionary, best: Dictionary, baseline: Array, value: Arra
 			moves.append("%d. %s to (%d, %d), %d°" % [number, action, target["x"] + 1, target["y"] + 1, target["rot"] * 90])
 		placements.append(target)
 	return {"placements": placements, "added": added, "removed": removed, "moves": moves,
-		"score_delta": value[0] - baseline[0], "level_delta": value[1] - baseline[1]}
+		"score_delta": value[0] - baseline[0], "item_delta": value[1] - baseline[1]}

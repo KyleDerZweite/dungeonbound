@@ -1,8 +1,20 @@
-.vscode/
+# Godot
+.godot/
+.import/
+
+# Local game files and debug dumps
 SavesDir/
 steam_input/
-
 dungeonbound.exe
 libgodot*
 steam_api64.dll
 dbo_*.txt
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*~

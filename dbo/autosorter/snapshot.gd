@@ -192,7 +192,7 @@ static func capture(data: Dictionary, geometry: Dictionary, ctx: Dictionary, wei
 			var stats := Score.analyze(item, ctx, weights)
 			base_score = float(stats["score"]) - float(stats["pos"]["value"])
 		items.append({"item_id": index, "resource": item, "display_name": State.name_of(item),
-			"level": int(State.p(item, "level", 1)), "tags": tags, "slot": slot,
+			"tags": tags, "slot": slot,
 			"shape_cells": shapes, "container": "combat" if combat else "backpack",
 			"grid": grid, "x": x, "y": y, "rot": rot, "base_score": base_score,
 			"movable": movable,

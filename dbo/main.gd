@@ -55,7 +55,6 @@ var _sort_active := false
 var _sort_pending := false
 var _sort_thread: Thread
 var _sort_solver: RefCounted
-var _sort_profile := InventorySolver.POWER
 var _sort_grid: Control
 var _sort_geometry := {}
 var _sort_signature: Array = []
@@ -112,8 +111,6 @@ func _ready() -> void:
 	_load_settings()
 	ui = Ui.new()
 	add_child(ui)
-	ui.sort_profile_changed.connect(_toggle_sort_profile)
-	ui.sort_cleared.connect(_clear_sort)
 	settings_ui = Ui.SettingsLayer.new()
 	add_child(settings_ui)
 	settings_ui.changed = _on_setting
@@ -334,7 +331,7 @@ func _tick_sort(real: float, visible: bool) -> void:
 		if _sort_pending:
 			_sort_pending = false
 			if _sort_is_current():
-				ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, result)
+				ui.show_sort(_sort_grid, _sort_geometry, result)
 			else:
 				_sort_changed()
 
@@ -367,32 +364,27 @@ func _clear_sort() -> void:
 func _sort_changed() -> void:
 	_clear_sort()
 	_sort_active = true
-	ui.show_sort(null, {}, _sort_profile, {"error": "Inventory changed. Press F6 to clear, then optimize again."})
-
-
-func _toggle_sort_profile() -> void:
-	_sort_profile = InventorySolver.LEVEL if _sort_profile == InventorySolver.POWER else InventorySolver.POWER
-	_start_sort()
+	ui.show_sort(null, {}, {"error": "Inventory changed. Press F6 to clear, then optimize again."})
 
 
 func _start_sort() -> void:
 	_clear_sort()
 	_sort_active = true
 	if _sort_thread != null:
-		ui.show_sort(null, {}, _sort_profile, {"error": "The previous search is finishing. Try again shortly."})
+		ui.show_sort(null, {}, {"error": "The previous search is finishing. Try again shortly."})
 		return
 	var root := get_tree().root
 	var data := InventorySnapshot.source(root)
 	if data.is_empty():
-		ui.show_sort(null, {}, _sort_profile, {"error": "Open the combat inventory during a run."})
+		ui.show_sort(null, {}, {"error": "Open the combat inventory during a run."})
 		return
 	_sort_grid = InventorySnapshot.find_grid(root, data["inventory"])
 	if _sort_grid == null:
-		ui.show_sort(null, {}, _sort_profile, {"error": "The combat inventory grid could not be located."})
+		ui.show_sort(null, {}, {"error": "The combat inventory grid could not be located."})
 		return
 	_sort_geometry = InventorySnapshot.grid_geometry(_sort_grid, data["inventory"])
 	if _sort_geometry.is_empty():
-		ui.show_sort(_sort_grid, {}, _sort_profile, {"error": "The inventory grid geometry could not be read."})
+		ui.show_sort(_sort_grid, {}, {"error": "The inventory grid geometry could not be read."})
 		return
 
 	var global := root.get_node("Global")
@@ -402,20 +394,20 @@ func _start_sort() -> void:
 	var sort_weights := weights if _char == data["char_id"] and not weights.is_empty() else Score.load_weights(data["char_id"])
 	var snapshot := InventorySnapshot.capture(data, _sort_geometry, ctx, sort_weights)
 	if snapshot.has("error"):
-		ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, snapshot)
+		ui.show_sort(_sort_grid, _sort_geometry, snapshot)
 		return
 
 	_sort_signature = InventorySnapshot.placement_signature(data)
 	_sort_thread = Thread.new()
 	_sort_solver = InventorySolver.new()
-	var job: Callable = _sort_solver.solve.bind(InventorySnapshot.solver_input(snapshot), _sort_profile)
+	var job: Callable = _sort_solver.solve.bind(InventorySnapshot.solver_input(snapshot))
 	if _sort_thread.start(job) != OK:
 		_sort_thread = null
 		_sort_solver = null
-		ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, {"error": "Could not start the inventory search."})
+		ui.show_sort(_sort_grid, _sort_geometry, {"error": "Could not start the inventory search."})
 		return
 	_sort_pending = true
-	ui.show_sort(_sort_grid, _sort_geometry, _sort_profile, {}, true)
+	ui.show_sort(_sort_grid, _sort_geometry, {}, true)
 
 
 func _refresh() -> void:
