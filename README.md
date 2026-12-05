@@ -28,6 +28,14 @@ If Steam detection fails, pass the game folder to the installer. Append
 Use the in-game **dbo** button for overlay settings. If the Windows installer
 uses copies, uninstall and reinstall after updating the checkout.
 
+Under **dbo → General**, Auto-Collect, Smart Auto-Pick and Auto-Continue are
+off by default. Each acts once per loot screen after a short countdown shown
+above its target. Auto-Collect presses CLAIM ALL and pauses when drops remain.
+Auto-Pick takes the overlay's BEST "Pick one" option and pauses in draft runs
+or when the scores are close. Auto-Continue presses CONTINUE only when no drops,
+pick, shop or altar are left. In Co-op, they run only for the host, and only
+with "also in Co-op" on.
+
 ## Hotkeys
 
 | Key | Action |

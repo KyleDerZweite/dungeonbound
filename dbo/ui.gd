@@ -676,6 +676,10 @@ class SettingsLayer extends CanvasLayer:
 		["-", ""],
 		["predict", "Battle prediction"],
 		["auto_battle_start", "Auto-Battle-Start"],
+		["auto_collect", "Auto-Collect drops (CLAIM ALL)"],
+		["auto_pick", "Smart Auto-Pick (BEST option)"],
+		["auto_continue", "Auto-Continue after loot"],
+		["auto_coop", "also in Co-op (host only)", 1],
 		["sudden", "Sudden death timer"],
 		["scaling", "Scaling items list"],
 		["wheel", "Wheel of fortune odds"],
@@ -711,6 +715,7 @@ class SettingsLayer extends CanvasLayer:
 	var changed: Callable  # (key: String, value)
 	var _btn: Button
 	var _auto_battle_label: Label
+	var _auto_hint_label: Label
 	var _blocker: Control
 	var _fly: PanelContainer
 	var _pages: Array = []
@@ -726,13 +731,8 @@ class SettingsLayer extends CanvasLayer:
 
 	func _init() -> void:
 		layer = 121
-		_auto_battle_label = Label.new()
-		_auto_battle_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_auto_battle_label.add_theme_color_override("font_color", Color("#e8c060"))
-		_auto_battle_label.add_theme_color_override("font_outline_color", Color("#16131a"))
-		_auto_battle_label.add_theme_constant_override("outline_size", 6)
-		_auto_battle_label.hide()
-		add_child(_auto_battle_label)
+		_auto_battle_label = _hint_label()
+		_auto_hint_label = _hint_label()
 
 		_blocker = Control.new()
 		_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -826,7 +826,7 @@ class SettingsLayer extends CanvasLayer:
 	func sync(settings: Dictionary) -> void:
 		_vals = settings.duplicate()
 		for k in _checks:
-			_checks[k].set_pressed_no_signal(bool(settings.get(k, k != "auto_battle_start")))
+			_checks[k].set_pressed_no_signal(bool(settings.get(k, not k.begins_with("auto_"))))
 		_show_tab(int(settings.get("tab", 0)), false)
 		_refresh_labels()
 
@@ -883,15 +883,31 @@ class SettingsLayer extends CanvasLayer:
 		return _fly.is_visible_in_tree()
 
 	func render_auto_battle(button: BaseButton, seconds: float) -> void:
-		_auto_battle_label.visible = button != null
-		if button == null:
+		_show_hint(_auto_battle_label, button, "Auto-start in %.1f s" % (ceilf(seconds * 10.0) / 10.0))
+
+	## Countdown above the control the loot automation is about to click ("" or null hides it).
+	func render_auto_hint(target: Control, text: String) -> void:
+		_show_hint(_auto_hint_label, target, text)
+
+	func _hint_label() -> Label:
+		var label := Label.new()
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.add_theme_color_override("font_color", Color("#e8c060"))
+		label.add_theme_color_override("font_outline_color", Color("#16131a"))
+		label.add_theme_constant_override("outline_size", 6)
+		label.hide()
+		add_child(label)
+		return label
+
+	func _show_hint(label: Label, target: Control, text: String) -> void:
+		label.visible = target != null and is_instance_valid(target)
+		if not label.visible:
 			return
-		_auto_battle_label.text = "Auto-start in %.1f s" % (ceilf(seconds * 10.0) / 10.0)
-		var rect := button.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, button.size)
-		var label_size := _auto_battle_label.get_combined_minimum_size()
-		_auto_battle_label.size = label_size
-		_auto_battle_label.position = Vector2(rect.get_center().x - label_size.x * 0.5,
-			rect.position.y - label_size.y - 6.0)
+		label.text = text
+		var rect := target.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, target.size)
+		var label_size := label.get_combined_minimum_size()
+		label.size = label_size
+		label.position = Vector2(rect.get_center().x - label_size.x * 0.5, rect.position.y - label_size.y - 6.0)
 
 	func _toggle() -> void:
 		_set_open(not _fly.visible)

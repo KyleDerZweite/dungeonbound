@@ -25,7 +25,9 @@ static func source(root: Node) -> Dictionary:
 
 
 ## Ranks every visible grid and returns the best combat-grid match.
-## The equipment preview beats the backpack; an exact inventory binding and grid index 0 add confidence.
+## The EQUIPMENT preview (item_grid_ui under EquippedPreviewRow) wins; an exact inventory binding,
+## a combat grid index and combat pieces add confidence. Every check is type-safe: in the release
+## build a script error silently aborts the function, which is what broke F6 before.
 static func find_grid(root: Node, inventory) -> Control:
 	if inventory == null:
 		return null
@@ -38,10 +40,13 @@ static func find_grid(root: Node, inventory) -> Control:
 			best_score = score
 	if best == null:
 		print("[DBO] find_grid: no combat grid. Candidates:\n", describe_grids(root, inventory))
+	else:
+		print("[DBO] find_grid: ", best.get_path(), " score=", best_score)
 	return best
 
 
 ## One line per grid-like Control: path, visibility, size, score and its scalar script variables.
+## Built with str() only, so one odd value cannot blank the whole line.
 static func describe_grids(root: Node, inventory) -> String:
 	var lines := PackedStringArray()
 	for node in _grid_nodes(root, true):
@@ -49,10 +54,12 @@ static func describe_grids(root: Node, inventory) -> String:
 		for prop in node.get_property_list():
 			if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
 				var v = node.get(prop.name)
-				var shown := str(v) if typeof(v) != TYPE_OBJECT else ("same_inv" if v == inventory else _short(v))
-				vars.append("%s=%s" % [prop.name, shown.left(40)])
-		lines.append("  %s vis=%s rect=%s cells=%s score=%d | %s" % [node.get_path(), node.is_visible_in_tree(),
-			node.size, _grid_size(node), _grid_score(node, inventory), " ".join(vars)])
+				var shown := _short(v) if typeof(v) == TYPE_OBJECT else str(v)
+				if typeof(v) == TYPE_OBJECT and is_same(v, inventory):
+					shown = "same_inv"
+				vars.append(str(prop.name, "=", shown.left(40)))
+		lines.append(str("  ", node.get_path(), " vis=", node.is_visible_in_tree(), " rect=", node.size,
+			" cells=", _grid_size(node), " score=", _grid_score(node, inventory), " | ", " ".join(vars)))
 	return "\n".join(lines) if not lines.is_empty() else "  (no item_grid_ui or *Grid controls found)"
 
 
@@ -60,7 +67,7 @@ static func _short(o) -> String:
 	if o == null or not is_instance_valid(o):
 		return "null"
 	var script = o.get_script()
-	return "<%s %s>" % [o.get_class(), script.resource_path.get_file() if script != null else ""]
+	return str("<", o.get_class(), " ", script.resource_path.get_file() if script != null else "", ">")
 
 
 static func _is_item_grid(node: Node) -> bool:
@@ -78,6 +85,15 @@ static func _grid_nodes(root: Node, include_hidden := false) -> Array[Control]:
 	return out
 
 
+static func _has_ancestor(node: Node, names: Array) -> bool:
+	var parent := node.get_parent()
+	while parent != null:
+		if StringName(parent.name) in names:
+			return true
+		parent = parent.get_parent()
+	return false
+
+
 ## 0 means "not the combat grid".
 static func _grid_score(node: Control, inventory) -> int:
 	if not node.is_visible_in_tree() or node.name == &"OwnedItemsGrid":
@@ -85,25 +101,19 @@ static func _grid_score(node: Control, inventory) -> int:
 	var item_grid := _is_item_grid(node)
 	var bound = State.p(node, "inventory", State.p(node, "_inventory", State.p(node, "_inv")))
 	var index = State.p(node, "grid_index", State.p(node, "_grid_index", State.p(node, "_grid_id")))
-	if index == null:
-		var grid = State.p(node, "grid", State.p(node, "_grid", State.p(node, "grid_id")))
-		if State.is_num(grid):
-			index = grid
+	if not State.is_num(index):
+		index = State.p(node, "grid", State.p(node, "_grid", State.p(node, "grid_id")))
 	if State.is_num(index) and int(index) != COMBAT_GRID:
 		return 0
-	var in_preview := false
-	var in_sidebar := false
-	var parent := node.get_parent()
-	while parent != null:
-		if parent.name == &"EquippedPreviewRow":
-			in_preview = true
-		elif parent.name == &"Sidebar":
-			in_sidebar = true
-		parent = parent.get_parent()
+	# Shop wares, loot drops and pick options never hold the equipped board.
+	if _has_ancestor(node, [&"ShopEncounter", &"SellZoneOverlay", &"LootEncounter"]):
+		return 0
+	var in_preview := _has_ancestor(node, [&"EquippedPreviewRow"])
+	var in_sidebar := _has_ancestor(node, [&"Sidebar"])
 	var score := 0
 	if in_preview and item_grid:
 		score += 8
-	if bound != null and bound == inventory:
+	if typeof(bound) == TYPE_OBJECT and is_same(bound, inventory):
 		score += 4
 	if State.is_num(index):
 		score += 2
@@ -121,60 +131,108 @@ static func _grid_score(node: Control, inventory) -> int:
 static func _looks_like_combat_grid(node: Control, item_grid: bool) -> bool:
 	var grid_name := String(node.name).to_lower().replace("_", "")
 	return grid_name in ["inventorygrid", "combatgrid", "equipgrid", "loadoutgrid", "grid0"] or (
-		item_grid and _has_combat_piece(node))
+		item_grid and _has_combat_piece(node, 0))
 
 
-static func _has_combat_piece(node: Node) -> bool:
+static func _has_combat_piece(node: Node, depth: int) -> bool:
+	if depth > 4:
+		return false
 	for child in node.get_children():
 		if child is CanvasItem and not child.is_visible_in_tree():
 			continue
 		var placement = State.p(child, "placement", State.p(child, "_placement"))
-		if State.p(placement, "grid") == COMBAT_GRID and State.is_item(State.p(placement, "item")):
+		var grid = State.p(placement, "grid", State.p(placement, "g"))
+		if State.is_num(grid) and int(grid) == COMBAT_GRID and State.is_item(State.p(placement, "item")):
 			return true
-		if _has_combat_piece(child):
+		if _has_combat_piece(child, depth + 1):
 			return true
 	return false
 
 
+## Cell pitch in grid-local pixels. item_grid_ui calls it cell_px (64.0 in the live game).
+static func _cell_pitch(grid: Control) -> Vector2:
+	for key in ["cell_px", "cell_size", "_cell", "cell"]:
+		var v = State.p(grid, key)
+		if v is Vector2 or v is Vector2i:
+			return Vector2(v)
+		if State.is_num(v) and float(v) > 0.0:
+			return Vector2.ONE * float(v)
+	return Vector2.ZERO
+
+
+## Grid dimensions in cells: an explicit property if the grid has one, else the control size divided
+## by the cell pitch (live: 384x256 at 64 px = the 6x4 drop tray, 320x320 = 5x5 pick grids).
 static func _grid_size(grid: Control) -> Vector2i:
-	var dimensions = State.p(grid, "grid_cells")
-	if not (dimensions is Vector2i or dimensions is Vector2):
-		dimensions = State.p(grid, "_size")
-	return Vector2i(dimensions) if dimensions is Vector2i or dimensions is Vector2 else Vector2i.ZERO
+	for key in ["grid_cells", "_size", "grid_size", "cells_size"]:
+		var v = State.p(grid, key)
+		if (v is Vector2i or v is Vector2) and v.x > 0 and v.y > 0:
+			return Vector2i(v)
+	var pitch := _cell_pitch(grid)
+	if pitch.x <= 0.0 or pitch.y <= 0.0:
+		return Vector2i.ZERO
+	return Vector2i(int(round(grid.size.x / pitch.x)), int(round(grid.size.y / pitch.y)))
 
 
-static func grid_geometry(grid: Control, inventory) -> Dictionary:
-	var size := _grid_size(grid)
-	var pitch = State.p(grid, "cell_size", State.p(grid, "_cell"))
-	if size.x <= 0 or size.y <= 0:
+static func _call1(o, method: String, arg):
+	if typeof(o) != TYPE_OBJECT or not is_instance_valid(o) or not o.has_method(method):
+		return null
+	return o.call(method, arg)
+
+
+## Equipment rows the run has not opened yet ("Unlocks at Floor N"). Global.equip_rows_open(char)
+## counts open rows from the top, including bought ones; Roguelite.row_unlock_floor(row) is the
+## per-row fallback. Returns the set of locked row indexes.
+static func _locked_rows(root: Node, rows: int, char_id: String) -> Dictionary:
+	var locked := {}
+	var global := root.get_node_or_null("Global")
+	var open = _call1(global, "equip_rows_open", char_id)
+	if State.is_num(open) and int(open) > 0:
+		for y in range(int(open), rows):
+			locked[y] = true
+		return locked
+	var roguelite := root.get_node_or_null("Roguelite")
+	var floor_number = State.p(State.p(global, "current_run"), "floor_number")
+	if not State.is_num(floor_number):
+		return locked
+	for y in rows:
+		var unlock = _call1(roguelite, "row_unlock_floor", y)
+		if State.is_num(unlock) and int(unlock) > int(floor_number):
+			locked[y] = true
+	return locked
+
+
+static func grid_geometry(grid: Control, inventory, char_id := "") -> Dictionary:
+	if not is_instance_valid(grid):
 		return {}
-	var cell := Vector2.ZERO
-	if pitch is Vector2 or pitch is Vector2i:
-		cell = Vector2(pitch)
-	elif State.is_num(pitch):
-		cell = Vector2.ONE * float(pitch)
-	if cell.x <= 0 or cell.y <= 0:
+	var size := _grid_size(grid)
+	var cell := _cell_pitch(grid)
+	if size.x <= 0 or size.y <= 0 or cell.x <= 0 or cell.y <= 0:
+		print("[DBO] grid_geometry: no size/pitch on ", grid.get_path(), " size=", size, " cell=", cell)
 		return {}
 	var offset = State.p(grid, "grid_origin", Vector2.ZERO)
 	if not (offset is Vector2 or offset is Vector2i):
-		return {}
+		offset = Vector2.ZERO
 	var blocked = State.p(grid, "blocked_cells", State.p(grid, "_blocked_cells", State.p(inventory, "blocked_cells")))
 	var valid = State.p(grid, "valid_cells", State.p(grid, "_valid_cells", State.p(inventory, "valid_cells")))
 	var blocked_cells = _cell_set(blocked)
 	var valid_cells = _cell_set(valid)
-	if blocked_cells == null or valid_cells == null:
-		return {}
+	if blocked_cells == null:
+		blocked_cells = {}
+	if valid_cells == null:
+		valid = null
+		valid_cells = {}
+	var locked := _locked_rows(grid.get_tree().root, size.y, char_id) if grid.is_inside_tree() else {}
 	var usable := {}
 	var unusable: Array[Vector2i] = []
 	for y in size.y:
 		for x in size.x:
 			var coord := Vector2i(x, y)
-			if not blocked_cells.has(coord) and (valid == null or valid_cells.has(coord)):
+			if not locked.has(y) and not blocked_cells.has(coord) and (valid == null or valid_cells.has(coord)):
 				usable[coord] = true
 			else:
 				unusable.append(coord)
 	return {"size": size, "cell": cell, "origin": Vector2(offset),
-		"valid_cells": usable, "blocked_cells": unusable}
+		"valid_cells": usable, "blocked_cells": unusable, "locked_rows": locked.keys()}
 
 
 ## Accept coordinate lists and coordinate-keyed masks. Reject unknown mask encodings.

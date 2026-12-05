@@ -9,6 +9,7 @@ const Score = preload("res://dbo/score.gd")
 const Ui = preload("res://dbo/ui.gd")
 const InventorySnapshot = preload("res://dbo/autosorter/snapshot.gd")
 const InventorySolver = preload("res://dbo/autosorter/solver.gd")
+const Auto = preload("res://dbo/auto.gd")
 
 const SHOW_STATS := false  # parked for now; flip to true to bring the stats block back
 
@@ -24,6 +25,7 @@ const POLL := 0.15        # hover check interval (s)
 const FULL_REFRESH := 1.0 # full refresh interval (s)
 const AUTO_BATTLE_DELAY := 2.0
 const AUTO_BATTLE_STARTED := &"dbo_auto_battle_started"
+const AUTO_DELAY := 0.8   # seconds a loot-screen action must stay valid before the overlay clicks
 
 var ui
 var settings_ui
@@ -34,6 +36,7 @@ const SETTINGS_DEFAULTS := {
 	"shown": true, "corner": 0, "predict": true, "sudden": true, "scaling": false, "wheel": true, "gamble": true,
 	"char_select": false, "text_size": 1.0, "compact": false, "tab": 0,
 	"scores": false, "score_badges": false, "auto_battle_start": false,
+	"auto_collect": false, "auto_pick": false, "auto_continue": false, "auto_coop": false,
 	# Recommendations ("recs" switches them all off, keeping each one's own setting).
 	# Off by default: they're opinions, players opt in per screen.
 	"recs": true, "shop": false, "afford_only": true, "loot": false, "weakest": false, "hover": false,
@@ -68,6 +71,12 @@ var _resolver_t := 0.0
 var _auto_battle_button: BaseButton
 var _auto_battle_left := 0.0
 var _battle_seed := -1
+var _auto_poll := 0.0
+var _auto_key := ""         # the action currently counting down
+var _auto_left := 0.0
+var _auto_done := {}        # one-shot latches: "collect", "pick", "continue" -> target instance id
+var _auto_pick_cache := {}  # {sig, decision}: pick ranking for the pick shown right now
+var _auto_note := ""        # last pause reason, printed once
 var _fatigue_at := -1.0
 var _fatigue_learned := -1.0  # when sudden death started last time, if the engine can't tell us
 var _prefight := 0.0       # my power / foes power, computed when a fight starts
@@ -300,6 +309,7 @@ func _process(delta: float) -> void:
 	_tick_sort(real, want)
 	_update_battle_resolver()
 	_tick_auto_battle(real)
+	_tick_automation(real)
 	if not shown or paused:
 		return
 
@@ -362,8 +372,10 @@ func _sort_is_current() -> bool:
 	if not is_instance_valid(_sort_grid) or not _sort_grid.is_visible_in_tree():
 		return false
 	var live := InventorySnapshot.source(get_tree().root)
+	if live.is_empty():
+		return false
 	return InventorySnapshot.placement_signature(live) == _sort_signature and (
-		InventorySnapshot.grid_geometry(_sort_grid, live["inventory"]) == _sort_geometry)
+		InventorySnapshot.grid_geometry(_sort_grid, live["inventory"], live["char_id"]) == _sort_geometry)
 
 
 func _clear_sort() -> void:
@@ -396,7 +408,9 @@ func _start_sort() -> void:
 	if _sort_grid == null:
 		ui.show_sort(null, {}, {"error": "The combat inventory grid could not be located."})
 		return
-	_sort_geometry = InventorySnapshot.grid_geometry(_sort_grid, data["inventory"])
+	_sort_geometry = InventorySnapshot.grid_geometry(_sort_grid, data["inventory"], data["char_id"])
+	print("[DBO] grid_geometry: size=", _sort_geometry.get("size"), " cell=", _sort_geometry.get("cell"),
+		" locked_rows=", _sort_geometry.get("locked_rows"), " usable=", _sort_geometry.get("valid_cells", {}).size())
 	if _sort_geometry.is_empty():
 		print("[DBO] grid_geometry failed for ", _sort_grid.get_path(), ". Candidates:\n",
 			InventorySnapshot.describe_grids(root, data["inventory"]))
@@ -458,11 +472,8 @@ func _refresh() -> void:
 		ui.set_main_visible(false)
 		return
 
-	var ctx := {"player": snap["player"], "sweep_period": sweep_period(), "weapon_slots": snap["weapon_slots"],
-		"equipped_items": snap["equipped"], "perm_mult": _perm_mult(root), "gold": _gold(root), "kills": _kills(root)}
-	var equipped: Array = []
-	for it in snap["equipped"]:
-		equipped.append(Score.analyze(it, ctx, weights))
+	var ctx := _score_ctx(root, snap)
+	var equipped := _equipped_scores(snap, ctx)
 	var total := 0.0
 	for e in equipped:
 		total += e["score"]
@@ -662,18 +673,37 @@ func _refresh() -> void:
 	_stats_list(root, snap)
 
 
-func _pick_section(body: Array, marks: Array, picks: Array, equipped: Array, ctx: Dictionary) -> void:
+## Each "Pick one" option valued by its items' upgrades (Score.compare), best first.
+func _pick_ranking(picks: Array, equipped: Array, ctx: Dictionary) -> Array:
 	var opts: Array = []
 	for i in picks.size():
 		var ranked := _rank(picks[i]["items"].map(func(it): return {"item": it}), equipped, ctx)
 		var total := 0.0
 		for c in ranked:
 			total += maxf(c["delta"], 0.0)
-		opts.append({"i": i, "panel": picks[i]["panel"], "value": total, "rows": ranked})
-	var best: Dictionary = opts[0]
-	for o in opts:
-		if o["value"] > best["value"]:
-			best = o
+		opts.append({"i": i, "panel": picks[i]["panel"], "items": picks[i]["items"], "value": total, "rows": ranked})
+	var by_value := opts.duplicate()
+	by_value.sort_custom(func(a, b): return a["value"] > b["value"] or (a["value"] == b["value"] and a["i"] < b["i"]))
+	return by_value
+
+
+func _score_ctx(root: Node, snap: Dictionary) -> Dictionary:
+	return {"player": snap["player"], "sweep_period": sweep_period(), "weapon_slots": snap["weapon_slots"],
+		"equipped_items": snap["equipped"], "perm_mult": _perm_mult(root), "gold": _gold(root), "kills": _kills(root)}
+
+
+func _equipped_scores(snap: Dictionary, ctx: Dictionary) -> Array:
+	var equipped: Array = []
+	for it in snap["equipped"]:
+		equipped.append(Score.analyze(it, ctx, weights))
+	return equipped
+
+
+func _pick_section(body: Array, marks: Array, picks: Array, equipped: Array, ctx: Dictionary) -> void:
+	var by_value := _pick_ranking(picks, equipped, ctx)
+	var best: Dictionary = by_value[0]
+	var opts := by_value.duplicate()
+	opts.sort_custom(func(a, b): return a["i"] < b["i"])
 	var names := ["Left", "Right"] if opts.size() == 2 else []
 	body.append("")
 	body.append("[b]PICK ONE[/b]")
@@ -1294,6 +1324,115 @@ func _tick_auto_battle(real: float) -> void:
 	if _on("auto_battle_start") and S.ready_start_battle_button(root, _resolver, settings_ui.is_open()) == button:
 		loader.set_meta(AUTO_BATTLE_STARTED, phase)
 		button.pressed.emit()
+
+
+# ------------------------------------------------------------------ loot automation
+
+## Auto-Pick, then Auto-Collect, then Auto-Continue: at most one click per screen state,
+## each after AUTO_DELAY of the same target staying valid. A latch keeps a click from
+## repeating; it clears once its target goes away, so a stuck screen pauses instead of looping.
+func _tick_automation(real: float) -> void:
+	if not (_on("auto_collect") or _on("auto_pick") or _on("auto_continue")):
+		_auto_arm({}, 0.0)
+		return
+	_auto_poll += real
+	if _auto_poll < POLL:
+		return
+	var step := _auto_poll
+	_auto_poll = 0.0
+	var root := get_tree().root
+	var screen := Auto.crawl(root)
+	if screen == null or settings_ui.is_open() or Auto.blocked(root):
+		_auto_arm({}, step)
+		return
+	if not Auto.coop_allowed(root, _on("auto_coop")):
+		_auto_pause("Co-op: automation runs only for the host with \"also in Co-op\" on.")
+		_auto_arm({}, step)
+		return
+	var global := root.get_node_or_null("Global")
+	var drops := S.loot_open(root, str(S.p(S.p(global, "current_run"), "character_id", "")))
+	var picks := S.pick_options(root)
+	var cont := Auto.continue_button(screen)
+	if picks.is_empty():
+		_auto_done.erase("pick")
+		_auto_pick_cache = {}
+	if not drops:
+		_auto_done.erase("collect")
+	if cont == null:
+		_auto_done.erase("continue")
+
+	var action := {}
+	if not picks.is_empty():
+		if _on("auto_pick"):
+			action = _auto_pick_action(root, picks)
+	elif drops:
+		var claim := Auto.button_labeled(screen, "CLAIM ALL") if _on("auto_collect") else null
+		if _auto_done.has("collect"):
+			_auto_pause("Auto-Collect paused: drops are left after CLAIM ALL (bag full?).")
+		elif claim != null:
+			action = {"key": "collect", "target": claim, "label": "Auto-Collect", "run": claim.pressed.emit}
+	elif _on("auto_continue") and cont != null and not _auto_done.has("continue") and not Auto.encounter_open(screen):
+		action = {"key": "continue", "target": cont, "label": "Auto-Continue", "run": cont.pressed.emit}
+	_auto_arm(action, step)
+
+
+func _auto_pick_action(root: Node, picks: Array) -> Dictionary:
+	if _auto_done.has("pick"):
+		_auto_pause("Auto-Pick paused: the pick is still open after taking the best option.")
+		return {}
+	if Auto.draft_run(root):
+		_auto_pause("Auto-Pick paused: draft run, pick yourself.")
+		return {}
+	var sig: Array = picks.map(func(o): return [o["panel"].get_instance_id(), o["items"].map(func(it): return it.get_instance_id())])
+	if _auto_pick_cache.get("sig") != sig:
+		var snap := S.snapshot(root)
+		if not snap["ok"] or not snap["in_run"]:
+			return {}
+		var ctx := _score_ctx(root, snap)
+		var decision := Auto.pick_decision(_pick_ranking(picks, _equipped_scores(snap, ctx), ctx))
+		_auto_pick_cache = {"sig": sig, "decision": decision}
+	var decision: Dictionary = _auto_pick_cache["decision"]
+	if not decision.has("option"):
+		_auto_pause("Auto-Pick paused: %s." % decision["reason"])
+		return {}
+	var option: Dictionary = decision["option"]
+	return {"key": "pick", "target": option["panel"], "label": "Auto-Pick",
+		"run": _auto_take_pick.bind(option)}
+
+
+func _auto_take_pick(option: Dictionary) -> void:
+	if not Auto.take_pick(option):
+		_auto_pause("Auto-Pick paused: could not find the piece to click.")
+
+
+## Count down while the same action stays valid, then run it once and latch it.
+func _auto_arm(action: Dictionary, step: float) -> void:
+	if action.is_empty():
+		_auto_key = ""
+		settings_ui.render_auto_hint(null, "")
+		return
+	var target: Control = action["target"]
+	var key := "%s:%d" % [action["key"], target.get_instance_id()]
+	if key != _auto_key:
+		_auto_key = key
+		_auto_left = AUTO_DELAY
+		_auto_note = ""
+	else:
+		_auto_left -= step
+	if _auto_left > 0.0:
+		settings_ui.render_auto_hint(target, "%s in %.1f s" % [action["label"], ceilf(_auto_left * 10.0) / 10.0])
+		return
+	_auto_key = ""
+	settings_ui.render_auto_hint(null, "")
+	_auto_done[action["key"]] = target.get_instance_id()
+	print("[DBO] ", action["label"], ": ", target.get_path())
+	action["run"].call()
+
+
+func _auto_pause(reason: String) -> void:
+	if reason != _auto_note:
+		_auto_note = reason
+		print("[DBO] ", reason)
 
 
 ## Sudden-death countdown + win/lose estimate from the live HP trend.
