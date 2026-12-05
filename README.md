@@ -53,4 +53,4 @@ installing, pass the same folder to the uninstaller.
 
 ## Attribution
 
-Andy Maesen created the original overlay.
+Andy Maesen created the original overlay, [arxae/DungeonboundOverlay](https://github.com/arxae/DungeonboundOverlay).
