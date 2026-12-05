@@ -309,6 +309,75 @@ static func find_resolver(n: Node, depth := 0):
 	return null
 
 
+## The visible crawl that owns this resolver.
+static func battle_crawl(res: Node) -> Control:
+	if not is_instance_valid(res) or not res.is_inside_tree() or res.is_queued_for_deletion():
+		return null
+	var node := res.get_parent()
+	while node != null:
+		if node.name == &"Crawl2" and node is Control and node.is_visible_in_tree() and not node.is_queued_for_deletion():
+			return node
+		node = node.get_parent()
+	return null
+
+
+static func battle_pending(res: Node) -> bool:
+	var state = p(res, "state")
+	var squad = p(res, "squad")
+	if not state is int or state in [1, 2] or not squad is Array:
+		return false
+	for foe in squad:
+		if int(p(foe, "current_hp", 0)) > 0:
+			return true
+	return false
+
+
+## Return the actual Start Battle button only while it is safe to activate.
+static func ready_start_battle_button(root: Window, res: Node, settings_open: bool) -> BaseButton:
+	if settings_open or root.get_tree().paused or not battle_pending(res):
+		return null
+	var crawl := battle_crawl(res)
+	if crawl == null:
+		return null
+	var button := crawl.get_node_or_null("Bottombar/HBoxContainer/StartBattleBtn") as BaseButton
+	if button == null:
+		button = crawl.find_child("StartBattleBtn", true, false) as BaseButton
+	if button == null or not button.is_visible_in_tree() or button.disabled or (
+			button.is_queued_for_deletion() or not button.can_process() or button.is_pressed()):
+		return null
+	if button.get_viewport().gui_is_dragging() or bool(p(root.get_node_or_null("Pad"), "_dragging", false)):
+		return null
+	if _battle_start_blocked(root, crawl):
+		return null
+	return button
+
+
+static func _battle_start_blocked(root: Window, crawl: Control) -> bool:
+	if pause_menu_open(root):
+		return true
+	for window in root.get_embedded_subwindows():
+		if window.visible and window.exclusive:
+			return true
+	var modal := root.find_child("BattleModal", true, false)
+	if modal is CanvasItem and modal.is_visible_in_tree():
+		return true
+	if call0(crawl.get_node_or_null("BattleSpeedControl"), "modal_open") == true:
+		return true
+	var global := root.get_node_or_null("Global")
+	if p(global, "is_paused", false):
+		return true
+	var char_id := str(p(p(global, "current_run"), "character_id", ""))
+	if loot_open(root, char_id):
+		return true
+	for name in ["ShopEncounter", "AltarEncounter", "LootEncounter"]:
+		var panel := crawl.get_node_or_null("GamePanelFrame/" + name)
+		if panel == null:
+			panel = crawl.find_child(name, true, false)
+		if panel is CanvasItem and panel.is_visible_in_tree() and p(panel, "_closed", false) != true:
+			return true
+	return false
+
+
 ## {fighting, clock, my_hp, my_max, foe_hp, foe_max, foes} from the combat engine.
 static func battle_info(res) -> Dictionary:
 	var info := {"fighting": false}
@@ -319,11 +388,7 @@ static func battle_info(res) -> Dictionary:
 		return info
 	if int(p(res, "state", 0)) != 1:
 		# Not fighting yet, but enemies are lined up (the "START BATTLE" screen).
-		var alive := false
-		for f in squad:
-			if int(p(f, "current_hp", 0)) > 0:
-				alive = true
-		if alive and int(p(res, "state", 0)) != 2:
+		if battle_pending(res):
 			info["pending"] = true
 			info["player"] = p(res, "player")
 			info["squad"] = squad

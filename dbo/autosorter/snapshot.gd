@@ -24,10 +24,19 @@ static func source(root: Node) -> Dictionary:
 		"char_id": char_id, "run_seed": State.p(run, "run_seed", 0)}
 
 
-## Keep the projection separate from the input sent to the solver.
+## Prefer the equipment preview even when the backpack is also visible.
 static func find_grid(root: Node, inventory) -> Control:
-	var sidebar := root.find_child("Sidebar", true, false)
+	if inventory == null:
+		return null
 	var candidates: Array[Control] = []
+	for sidebar in root.find_children("Sidebar", "Control", true, false):
+		var preview := sidebar.get_node_or_null("SidebarMargin/SidebarContent/EquippedPreviewRow")
+		if preview != null:
+			_find_grids(preview, inventory, true, candidates, true)
+	if not candidates.is_empty():
+		return candidates[0] if candidates.size() == 1 else null
+
+	var sidebar := root.find_child("Sidebar", true, false)
 	if sidebar != null:
 		_find_grids(sidebar, inventory, true, candidates)
 	if candidates.is_empty():
@@ -35,8 +44,8 @@ static func find_grid(root: Node, inventory) -> Control:
 	return candidates[0] if candidates.size() == 1 else null
 
 
-static func _find_grids(node: Node, inventory, in_sidebar: bool, out: Array[Control]) -> void:
-	if node is CanvasItem and not node.is_visible_in_tree():
+static func _find_grids(node: Node, inventory, in_sidebar: bool, out: Array[Control], equipment_preview := false) -> void:
+	if node.name == &"OwnedItemsGrid" or (node is CanvasItem and not node.is_visible_in_tree()):
 		return
 	if node is Control:
 		var script = node.get_script()
@@ -48,13 +57,21 @@ static func _find_grids(node: Node, inventory, in_sidebar: bool, out: Array[Cont
 				var grid = State.p(node, "grid", State.p(node, "_grid", State.p(node, "grid_id")))
 				if State.is_num(grid):
 					index = grid
-			var grid_name := String(node.name).to_lower().replace("_", "")
-			var named_combat := grid_name in ["inventorygrid", "combatgrid", "equipgrid", "loadoutgrid", "grid0"]
-			if _grid_size(node) != Vector2i.ZERO and (index == COMBAT_GRID or (
-					index == null and (named_combat or (item_grid and _has_combat_piece(node))))):
-				out.append(node)
+			var size := _grid_size(node)
+			if size.x > 0 and size.y > 0:
+				if equipment_preview:
+					if item_grid and (index == null or index == COMBAT_GRID):
+						out.append(node)
+				elif index == COMBAT_GRID or (index == null and _looks_like_combat_grid(node, item_grid)):
+					out.append(node)
 	for child in node.get_children():
-		_find_grids(child, inventory, in_sidebar, out)
+		_find_grids(child, inventory, in_sidebar, out, equipment_preview)
+
+
+static func _looks_like_combat_grid(node: Control, item_grid: bool) -> bool:
+	var grid_name := String(node.name).to_lower().replace("_", "")
+	return grid_name in ["inventorygrid", "combatgrid", "equipgrid", "loadoutgrid", "grid0"] or (
+		item_grid and _has_combat_piece(node))
 
 
 static func _has_combat_piece(node: Node) -> bool:

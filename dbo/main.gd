@@ -1,5 +1,5 @@
 extends Node
-# Dungeonbound overlay (v2). Read-only: it never changes game state.
+# Dungeonbound overlay (v2). Auto-Battle-Start activates the game's Start Battle button when enabled.
 #   F6        optimize inventory / clear preview
 #   F8        show / hide (also reloads user://dbo_weights.json)
 #   Shift+F8  move to the next screen corner
@@ -22,6 +22,8 @@ const GOLD := "#e8c060"
 const FX := "#c9a0dc"
 const POLL := 0.15        # hover check interval (s)
 const FULL_REFRESH := 1.0 # full refresh interval (s)
+const AUTO_BATTLE_DELAY := 2.0
+const AUTO_BATTLE_STARTED := &"dbo_auto_battle_started"
 
 var ui
 var settings_ui
@@ -31,7 +33,7 @@ const SETTINGS_DEFAULTS := {
 	# General (new players: overlay on with predictions and odds only)
 	"shown": true, "corner": 0, "predict": true, "sudden": true, "scaling": false, "wheel": true, "gamble": true,
 	"char_select": false, "text_size": 1.0, "compact": false, "tab": 0,
-	"scores": false, "score_badges": false,
+	"scores": false, "score_badges": false, "auto_battle_start": false,
 	# Recommendations ("recs" switches them all off, keeping each one's own setting).
 	# Off by default: they're opinions, players opt in per screen.
 	"recs": true, "shop": false, "afford_only": true, "loot": false, "weakest": false, "hover": false,
@@ -63,6 +65,8 @@ var _debug_seed := -1
 var _pm: Node = null  # cached PauseMenu node
 var _resolver = null       # combat engine node (cached)
 var _resolver_t := 0.0
+var _auto_battle_button: BaseButton
+var _auto_battle_left := 0.0
 var _battle_seed := -1
 var _fatigue_at := -1.0
 var _fatigue_learned := -1.0  # when sudden death started last time, if the engine can't tell us
@@ -190,12 +194,14 @@ func _connect_bus() -> void:
 	var bus := get_node_or_null("/root/EventBus")
 	if bus == null:
 		return
-	var watch := ["equipment_changed", "player_stat_changed", "item_consumed", "item_passed",
+	var watch := ["player_stat_changed", "item_consumed", "item_passed",
 		"squad_cleared", "dungeon_cleared", "character_leveled_up"]
 	for s in bus.get_signal_list():
 		var n: String = s["name"]
 		var argc: int = s["args"].size()
-		if n in watch:
+		if n == "equipment_changed":
+			bus.connect(n, _on_equipment_changed.unbind(argc) if argc > 0 else _on_equipment_changed)
+		elif n in watch:
 			# unbind(0) is an error in Godot, so only unbind when the signal has arguments.
 			bus.connect(n, _mark_dirty.unbind(argc) if argc > 0 else _mark_dirty)
 		elif n == "loot_dropped" and argc == 1:
@@ -210,6 +216,11 @@ func _mark_dirty() -> void:
 	_dirty = true
 
 
+func _on_equipment_changed() -> void:
+	_mark_dirty()
+	_reset_auto_battle()
+
+
 func _on_loot(item) -> void:
 	if (S.is_gear(item) or S.is_gem(item)) and not _drops.has(item):
 		_drops.push_front(item)
@@ -218,6 +229,7 @@ func _on_loot(item) -> void:
 
 
 func _on_battle() -> void:
+	_reset_auto_battle()
 	_drops.clear()
 	_sweep_last_f = -1.0
 	_dirty = true
@@ -286,6 +298,8 @@ func _process(delta: float) -> void:
 	if ui.visible != want:
 		ui.visible = want
 	_tick_sort(real, want)
+	_update_battle_resolver()
+	_tick_auto_battle(real)
 	if not shown or paused:
 		return
 
@@ -1218,12 +1232,70 @@ func _dismantle_marks(dis: Dictionary, marks: Array, equipped: Array, ctx: Dicti
 			"plain": true, "targets": [ctrls[best["item"]]] if best["gain"] > 0.5 and ctrls.has(best["item"]) else []})
 
 
-## Sudden-death countdown + win/lose estimate from the live HP trend.
-func _battle_tick() -> void:
+func _update_battle_resolver() -> void:
+	if _game_t - _resolver_t <= 2.0:
+		return
 	var root := get_tree().root
-	if (_resolver == null or not is_instance_valid(_resolver)) and _game_t - _resolver_t > 2.0:
+	if _on("auto_battle_start"):
+		if is_instance_valid(_resolver) and S.battle_crawl(_resolver) != null:
+			return
+		_resolver_t = _game_t
+		_resolver = null
+		for crawl in root.find_children("Crawl2", "Control", true, false):
+			if crawl.is_visible_in_tree() and not crawl.is_queued_for_deletion():
+				_resolver = S.find_resolver(crawl)
+				if _resolver != null:
+					break
+	elif not is_instance_valid(_resolver):
 		_resolver_t = _game_t
 		_resolver = S.find_resolver(root)
+
+
+func _reset_auto_battle() -> void:
+	_auto_battle_button = null
+	_auto_battle_left = 0.0
+	if settings_ui != null:
+		settings_ui.render_auto_battle(null, 0.0)
+
+
+func _tick_auto_battle(real: float) -> void:
+	var loader := get_parent()
+	# The loader survives F5. Keep the one-shot latch for the current prep phase there.
+	var started_for := int(loader.get_meta(AUTO_BATTLE_STARTED, 0))
+	var enabled := _on("auto_battle_start")
+	if (not enabled and started_for == 0) or not is_instance_valid(_resolver):
+		_reset_auto_battle()
+		return
+	var pending := S.battle_pending(_resolver)
+	var phase: int = _resolver.get_instance_id() if pending else 0
+	if started_for != 0 and started_for != phase:
+		loader.remove_meta(AUTO_BATTLE_STARTED)
+	if not enabled or not pending or started_for == phase:
+		_reset_auto_battle()
+		return
+
+	var root := get_tree().root
+	var button := S.ready_start_battle_button(root, _resolver, settings_ui.is_open())
+	if button == null:
+		_reset_auto_battle()
+		return
+	if button != _auto_battle_button:
+		_auto_battle_button = button
+		_auto_battle_left = AUTO_BATTLE_DELAY
+	else:
+		_auto_battle_left -= real
+	if _auto_battle_left > 0.0:
+		settings_ui.render_auto_battle(button, _auto_battle_left)
+		return
+
+	_reset_auto_battle()
+	if _on("auto_battle_start") and S.ready_start_battle_button(root, _resolver, settings_ui.is_open()) == button:
+		loader.set_meta(AUTO_BATTLE_STARTED, phase)
+		button.pressed.emit()
+
+
+## Sudden-death countdown + win/lose estimate from the live HP trend.
+func _battle_tick() -> void:
 	var b := S.battle_info(_resolver)
 	if b.get("pending", false):
 		# Before START BATTLE: show the pre-fight estimate for the enemies waiting.
