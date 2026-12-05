@@ -1,4 +1,4 @@
-# Dungeonbound Overlay & Inventory Auto-Sorter
+# Dungeonbound
 
 A Godot 4 overlay for Dungeonbound that shows gear recommendations, combat
 estimates, and character stats. The Auto-Sorter previews inventory placements
@@ -6,12 +6,11 @@ so you can move items by hand.
 
 ## Quick start
 
-1. Install Dungeonbound through Steam. Copy this repository's HTTPS URL from
-   the GitHub **Code** menu and use it in place of `REPOSITORY_URL`.
+1. Install Dungeonbound through Steam, then clone this repository.
 
    ```sh
-   git clone REPOSITORY_URL DungeonboundOverlay
-   cd DungeonboundOverlay
+   git clone https://github.com/KyleDerZweite/dungeonbound.git
+   cd dungeonbound
    ```
 
 2. Run the installer for your platform, then launch Dungeonbound. If you use
