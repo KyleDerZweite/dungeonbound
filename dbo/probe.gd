@@ -187,7 +187,19 @@ func _dump_tree(n: Node, depth: int) -> void:
 		var txt := str(n.text).replace("\n", " | ")
 		if txt != "":
 			extra = "  text=\"%s\"" % txt.left(80)
+	if n is BaseButton:
+		extra += "  vis=%s dis=%s" % [n.is_visible_in_tree(), n.disabled]
+	elif n is Control and (n.get_script() != null or String(n.name).to_lower().ends_with("grid")):
+		extra += "  vis=%s size=%s" % [n.is_visible_in_tree(), n.size]
 	_w("  ".repeat(depth) + _desc(n) + extra)
+	# Grid widgets: dump their script variables so the Auto-Sorter's property guesses can be checked.
+	var s = n.get_script()
+	if s != null and s.resource_path.get_file() == "item_grid_ui.gd":
+		for p in n.get_property_list():
+			if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				var v = n.get(p.name)
+				var shown := _desc(v) if typeof(v) == TYPE_OBJECT else str(v)
+				_w("  ".repeat(depth + 1) + "· %s = %s" % [p.name, shown.left(80)])
 	for c in n.get_children():
 		_dump_tree(c, depth + 1)
 

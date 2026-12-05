@@ -398,6 +398,8 @@ func _start_sort() -> void:
 		return
 	_sort_geometry = InventorySnapshot.grid_geometry(_sort_grid, data["inventory"])
 	if _sort_geometry.is_empty():
+		print("[DBO] grid_geometry failed for ", _sort_grid.get_path(), ". Candidates:\n",
+			InventorySnapshot.describe_grids(root, data["inventory"]))
 		ui.show_sort(_sort_grid, {}, {"error": "The inventory grid geometry could not be read."})
 		return
 

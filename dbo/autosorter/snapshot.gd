@@ -24,48 +24,98 @@ static func source(root: Node) -> Dictionary:
 		"char_id": char_id, "run_seed": State.p(run, "run_seed", 0)}
 
 
-## Prefer the equipment preview even when the backpack is also visible.
+## Ranks every visible grid and returns the best combat-grid match.
+## The equipment preview beats the backpack; an exact inventory binding and grid index 0 add confidence.
 static func find_grid(root: Node, inventory) -> Control:
 	if inventory == null:
 		return null
-	var candidates: Array[Control] = []
-	for sidebar in root.find_children("Sidebar", "Control", true, false):
-		var preview := sidebar.get_node_or_null("SidebarMargin/SidebarContent/EquippedPreviewRow")
-		if preview != null:
-			_find_grids(preview, inventory, true, candidates, true)
-	if not candidates.is_empty():
-		return candidates[0] if candidates.size() == 1 else null
-
-	var sidebar := root.find_child("Sidebar", true, false)
-	if sidebar != null:
-		_find_grids(sidebar, inventory, true, candidates)
-	if candidates.is_empty():
-		_find_grids(root, inventory, false, candidates)
-	return candidates[0] if candidates.size() == 1 else null
+	var best: Control = null
+	var best_score := 0
+	for node in _grid_nodes(root):
+		var score := _grid_score(node, inventory)
+		if score > best_score:
+			best = node
+			best_score = score
+	if best == null:
+		print("[DBO] find_grid: no combat grid. Candidates:\n", describe_grids(root, inventory))
+	return best
 
 
-static func _find_grids(node: Node, inventory, in_sidebar: bool, out: Array[Control], equipment_preview := false) -> void:
-	if node.name == &"OwnedItemsGrid" or (node is CanvasItem and not node.is_visible_in_tree()):
-		return
-	if node is Control:
-		var script = node.get_script()
-		var item_grid: bool = script != null and script.resource_path.get_file() == "item_grid_ui.gd"
-		var bound = State.p(node, "inventory", State.p(node, "_inventory", State.p(node, "_inv")))
-		if bound == inventory or (bound == null and in_sidebar and item_grid):
-			var index = State.p(node, "grid_index", State.p(node, "_grid_index", State.p(node, "_grid_id")))
-			if index == null:
-				var grid = State.p(node, "grid", State.p(node, "_grid", State.p(node, "grid_id")))
-				if State.is_num(grid):
-					index = grid
-			var size := _grid_size(node)
-			if size.x > 0 and size.y > 0:
-				if equipment_preview:
-					if item_grid and (index == null or index == COMBAT_GRID):
-						out.append(node)
-				elif index == COMBAT_GRID or (index == null and _looks_like_combat_grid(node, item_grid)):
-					out.append(node)
-	for child in node.get_children():
-		_find_grids(child, inventory, in_sidebar, out, equipment_preview)
+## One line per grid-like Control: path, visibility, size, score and its scalar script variables.
+static func describe_grids(root: Node, inventory) -> String:
+	var lines := PackedStringArray()
+	for node in _grid_nodes(root, true):
+		var vars := PackedStringArray()
+		for prop in node.get_property_list():
+			if prop.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				var v = node.get(prop.name)
+				var shown := str(v) if typeof(v) != TYPE_OBJECT else ("same_inv" if v == inventory else _short(v))
+				vars.append("%s=%s" % [prop.name, shown.left(40)])
+		lines.append("  %s vis=%s rect=%s cells=%s score=%d | %s" % [node.get_path(), node.is_visible_in_tree(),
+			node.size, _grid_size(node), _grid_score(node, inventory), " ".join(vars)])
+	return "\n".join(lines) if not lines.is_empty() else "  (no item_grid_ui or *Grid controls found)"
+
+
+static func _short(o) -> String:
+	if o == null or not is_instance_valid(o):
+		return "null"
+	var script = o.get_script()
+	return "<%s %s>" % [o.get_class(), script.resource_path.get_file() if script != null else ""]
+
+
+static func _is_item_grid(node: Node) -> bool:
+	var script = node.get_script()
+	return script != null and script.resource_path.get_file() == "item_grid_ui.gd"
+
+
+static func _grid_nodes(root: Node, include_hidden := false) -> Array[Control]:
+	var out: Array[Control] = []
+	for node in root.find_children("*", "Control", true, false):
+		if node.name == &"OwnedItemsGrid" or not (include_hidden or node.is_visible_in_tree()):
+			continue
+		if _is_item_grid(node) or String(node.name).to_lower().ends_with("grid"):
+			out.append(node)
+	return out
+
+
+## 0 means "not the combat grid".
+static func _grid_score(node: Control, inventory) -> int:
+	if not node.is_visible_in_tree() or node.name == &"OwnedItemsGrid":
+		return 0
+	var item_grid := _is_item_grid(node)
+	var bound = State.p(node, "inventory", State.p(node, "_inventory", State.p(node, "_inv")))
+	var index = State.p(node, "grid_index", State.p(node, "_grid_index", State.p(node, "_grid_id")))
+	if index == null:
+		var grid = State.p(node, "grid", State.p(node, "_grid", State.p(node, "grid_id")))
+		if State.is_num(grid):
+			index = grid
+	if State.is_num(index) and int(index) != COMBAT_GRID:
+		return 0
+	var in_preview := false
+	var in_sidebar := false
+	var parent := node.get_parent()
+	while parent != null:
+		if parent.name == &"EquippedPreviewRow":
+			in_preview = true
+		elif parent.name == &"Sidebar":
+			in_sidebar = true
+		parent = parent.get_parent()
+	var score := 0
+	if in_preview and item_grid:
+		score += 8
+	if bound != null and bound == inventory:
+		score += 4
+	if State.is_num(index):
+		score += 2
+	if _looks_like_combat_grid(node, item_grid):
+		score += 2
+	if score == 0 and not (item_grid and in_sidebar):
+		return 0
+	if in_sidebar:
+		score += 1
+	if _grid_size(node) != Vector2i.ZERO:
+		score += 1
+	return score
 
 
 static func _looks_like_combat_grid(node: Control, item_grid: bool) -> bool:
