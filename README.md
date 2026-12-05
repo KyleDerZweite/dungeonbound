@@ -2,7 +2,7 @@
 
 A Godot 4 overlay for Dungeonbound that shows gear recommendations, combat
 estimates, and character stats. The Auto-Sorter previews inventory placements
-so you can move items by hand.
+and, in Solo-PvE, can apply them in one click.
 
 ## Quick start
 
@@ -42,6 +42,7 @@ with "also in Co-op" on.
 | --- | --- |
 | F5 | Reload overlay scripts. |
 | F6 | Show the optimized inventory preview. Press again to clear it. |
+| Shift+F6 | Apply the shown preview, same as its **Apply** button. Solo-PvE only, not in combat or during a drag. If any step fails, the previous layout is restored. |
 | F9 | Write a debug dump next to the game executable when F9 state dumps are enabled. |
 
 ## Uninstall

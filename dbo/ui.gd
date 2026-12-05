@@ -160,6 +160,8 @@ var _sort_ghost: InventoryGhost
 var _sort_panel: PanelContainer
 var _sort_status: Label
 var _sort_moves: RichTextLabel
+var _sort_apply: Button
+var apply_pressed := Callable()   # set by main.gd; runs the 1-click Apply
 
 
 var corner := 0
@@ -278,6 +280,12 @@ func _init_sort_preview() -> void:
 	_sort_moves = RichTextLabel.new()
 	_sort_moves.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(_sort_moves)
+	_sort_apply = Button.new()
+	_sort_apply.text = "Apply (Shift+F6)"
+	_sort_apply.tooltip_text = "Move the pieces as shown, using the game's own inventory actions. Solo-PvE only."
+	_sort_apply.focus_mode = Control.FOCUS_NONE
+	_sort_apply.pressed.connect(_on_apply_pressed)
+	content.add_child(_sort_apply)
 	add_child(_sort_panel)
 	clear_sort()
 
@@ -291,6 +299,7 @@ func show_sort(grid: Control, geometry: Dictionary, result: Dictionary, searchin
 	_sort_ghost.visible = ready
 	var moves: PackedStringArray = result.get("moves", PackedStringArray())
 	_sort_moves.visible = not moves.is_empty()
+	_sort_apply.visible = ready and not moves.is_empty()
 	if searching:
 		_sort_status.text = "Searching inventory…"
 	elif ready:
@@ -303,6 +312,20 @@ func show_sort(grid: Control, geometry: Dictionary, result: Dictionary, searchin
 			_sort_status.text += "\nNo improvement found within the search budget."
 	else:
 		_sort_status.text = result.get("error", "")
+	_sort_panel.reset_size()
+	_place_sort()
+
+
+func _on_apply_pressed() -> void:
+	if apply_pressed.is_valid():
+		apply_pressed.call()
+
+
+## Short message under the preview without dropping it (e.g. why Apply is blocked).
+func sort_notice(text: String) -> void:
+	if not _sort_panel.visible:
+		return
+	_sort_status.text = text
 	_sort_panel.reset_size()
 	_place_sort()
 
@@ -781,7 +804,7 @@ class SettingsLayer extends CanvasLayer:
 			_pages.append(page)
 		box.add_child(HSeparator.new())
 		var keys := Label.new()
-		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list\nF6: optimize inventory / clear preview"
+		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list\nF6: optimize inventory / clear preview\nShift+F6: apply preview (Solo-PvE)"
 		keys.add_theme_color_override("font_color", Color("#8a8a8a"))
 		box.add_child(keys)
 		_fly.visible = false

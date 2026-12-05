@@ -1,6 +1,7 @@
 extends Node
 # Dungeonbound overlay (v2). Auto-Battle-Start activates the game's Start Battle button when enabled.
 #   F6        optimize inventory / clear preview
+#   Shift+F6  apply the shown preview (Solo-PvE only)
 #   F8        show / hide (also reloads user://dbo_weights.json)
 #   Shift+F8  move to the next screen corner
 
@@ -9,6 +10,7 @@ const Score = preload("res://dbo/score.gd")
 const Ui = preload("res://dbo/ui.gd")
 const InventorySnapshot = preload("res://dbo/autosorter/snapshot.gd")
 const InventorySolver = preload("res://dbo/autosorter/solver.gd")
+const InventoryApply = preload("res://dbo/autosorter/apply.gd")
 const Auto = preload("res://dbo/auto.gd")
 
 const SHOW_STATS := false  # parked for now; flip to true to bring the stats block back
@@ -63,6 +65,9 @@ var _sort_solver: RefCounted
 var _sort_grid: Control
 var _sort_geometry := {}
 var _sort_signature: Array = []
+var _sort_data := {}        # InventorySnapshot.source() the preview was computed from
+var _sort_snapshot := {}    # InventorySnapshot.capture() for that preview
+var _sort_result := {}      # solver result currently shown
 var _sort_poll := 0.0
 var _debug_seed := -1
 var _pm: Node = null  # cached PauseMenu node
@@ -124,6 +129,7 @@ func _ready() -> void:
 	_load_settings()
 	ui = Ui.new()
 	add_child(ui)
+	ui.apply_pressed = apply_sort
 	settings_ui = Ui.SettingsLayer.new()
 	add_child(settings_ui)
 	settings_ui.changed = _on_setting
@@ -342,7 +348,9 @@ func _tick_sort(real: float, visible: bool) -> void:
 	var pressed := Input.is_physical_key_pressed(KEY_F6)
 	var toggle := pressed and not _f6_was and visible
 	_f6_was = pressed
-	if toggle:
+	if toggle and Input.is_physical_key_pressed(KEY_SHIFT):
+		apply_sort()
+	elif toggle:
 		if _sort_active:
 			_clear_sort()
 		else:
@@ -355,6 +363,7 @@ func _tick_sort(real: float, visible: bool) -> void:
 		if _sort_pending:
 			_sort_pending = false
 			if _sort_is_current():
+				_sort_result = result
 				ui.show_sort(_sort_grid, _sort_geometry, result)
 			else:
 				_sort_changed()
@@ -382,6 +391,9 @@ func _clear_sort() -> void:
 	_sort_active = false
 	_sort_pending = false
 	_sort_signature.clear()
+	_sort_data = {}
+	_sort_snapshot = {}
+	_sort_result = {}
 	_sort_geometry = {}
 	_sort_grid = null
 	ui.clear_sort()
@@ -428,6 +440,8 @@ func _start_sort() -> void:
 		return
 
 	_sort_signature = InventorySnapshot.placement_signature(data)
+	_sort_data = data
+	_sort_snapshot = snapshot
 	_sort_thread = Thread.new()
 	_sort_solver = InventorySolver.new()
 	var job: Callable = _sort_solver.solve.bind(InventorySnapshot.solver_input(snapshot))
@@ -438,6 +452,27 @@ func _start_sort() -> void:
 		return
 	_sort_pending = true
 	ui.show_sort(_sort_grid, _sort_geometry, {}, true)
+
+
+## Apply the shown preview through the game's own inventory methods (F6 panel button or Shift+F6).
+func apply_sort() -> void:
+	if _sort_result.get("moves", PackedStringArray()).is_empty() or not _sort_is_current():
+		ui.sort_notice("Nothing to apply. Press F6 for a fresh preview.")
+		return
+	var root := get_tree().root
+	var reason := InventoryApply.blocked_reason(root, _sort_data["inventory"])
+	if not reason.is_empty():
+		ui.sort_notice(reason)
+		return
+	var outcome := InventoryApply.apply(root, _sort_data, _sort_snapshot, _sort_result)
+	if outcome.has("ok"):
+		_clear_sort()
+		_dirty = true
+		return
+	_clear_sort()
+	_sort_active = true
+	var tail := " Previous layout restored." if outcome["restored"] else " Restore failed, check the board."
+	ui.show_sort(null, {}, {"error": "Apply aborted: " + outcome["error"] + tail})
 
 
 func _refresh() -> void:

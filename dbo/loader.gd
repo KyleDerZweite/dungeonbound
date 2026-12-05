@@ -7,7 +7,8 @@ extends Node
 # from Godot's log is shown in a small panel.
 
 # Reload dependencies before the scripts that preload them.
-const FILES := ["state.gd", "score.gd", "autosorter/snapshot.gd", "autosorter/solver.gd", "ui.gd", "main.gd"]
+const FILES := ["state.gd", "score.gd", "auto.gd", "autosorter/snapshot.gd", "autosorter/solver.gd",
+	"autosorter/apply.gd", "ui.gd", "probe.gd", "main.gd"]
 const CHECK_EVERY := 1.0
 
 var _overlay: Node = null
