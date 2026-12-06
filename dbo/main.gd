@@ -307,7 +307,12 @@ func _on_battle() -> void:
 
 
 func _on_piece_triggered(placement) -> void:
-	if typeof(placement) == TYPE_DICTIONARY and _trigger_stats.on_piece_triggered(placement, _equipped_cache):
+	if typeof(placement) != TYPE_DICTIONARY:
+		return
+	if _equipped_cache.is_empty():
+		var snap := S.snapshot(get_tree().root)
+		_equipped_cache = snap["equipped"]
+	if _trigger_stats.on_piece_triggered(placement, _equipped_cache):
 		_dirty = true
 
 
@@ -1971,17 +1976,17 @@ func _adv_tooltip_text(root: Node, snap: Dictionary, equipped: Array, ctx: Dicti
 		DIM, I18n.t("tip_score"), an["score"], DIM, I18n.t("tip_per_cell"), per_cell]
 	var parts: Array = []
 	var sv: float = float(an.get("stat_score", 0.0))
-	if absf(sv) >= 0.5:
-		parts.append("%s %.0f" % [I18n.t("tip_stats"), sv])
+	if absf(sv) > 0.001:
+		parts.append("%s %s" % [I18n.t("tip_stats"), ("%.0f" % sv) if absf(sv) >= 0.5 else ("%.1f" % sv)])
 	var fxv: float = float(an["fx"]["value"])
-	if absf(fxv) >= 0.5:
-		parts.append("%s %s %.0f%s" % [I18n.t("tip_fx"), _grade(fxv), fxv, "~" if an["fx"]["rough"] else ""])
+	if absf(fxv) > 0.001:
+		parts.append("%s %s %s%s" % [I18n.t("tip_fx"), _grade(fxv), ("%.0f" % fxv) if absf(fxv) >= 0.5 else ("%.1f" % fxv), "~" if an["fx"]["rough"] else ""])
 	var pv: float = float(an.get("pos", {}).get("value", 0.0))
-	if absf(pv) >= 0.5:
-		parts.append("%s %.0f" % [I18n.t("tip_pos"), pv])
+	if absf(pv) > 0.001:
+		parts.append("%s %s" % [I18n.t("tip_pos"), ("%.0f" % pv) if absf(pv) >= 0.5 else ("%.1f" % pv)])
 	var scv: float = float(an.get("scale", {}).get("value", 0.0))
-	if absf(scv) >= 0.5:
-		parts.append("%s %.0f" % [I18n.t("tip_scale"), scv])
+	if absf(scv) > 0.001:
+		parts.append("%s %s" % [I18n.t("tip_scale"), ("%.0f" % scv) if absf(scv) >= 0.5 else ("%.1f" % scv)])
 	if not parts.is_empty():
 		score_line += "\n[color=%s](%s)[/color]" % [DIM, " · ".join(PackedStringArray(parts))]
 	lines.append(score_line)
@@ -1992,11 +1997,12 @@ func _refresh_advanced_tab() -> void:
 	var root := get_tree().root
 	var snap := S.snapshot(root)
 	_in_run = bool(snap["in_run"])
+	_equipped_cache = snap["equipped"]
 	_trigger_stats.sync_run(_in_run, int(snap["run_seed"]))
 	if not _in_run:
 		settings_ui.render_advanced_table([])
 		return
-	var ctx := _context(root, snap)
+	var ctx := _score_ctx(root, snap)
 	var equipped: Array = []
 	for it in snap["equipped"]:
 		var a := Score.analyze(it, ctx, weights)
