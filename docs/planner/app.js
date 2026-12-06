@@ -2,6 +2,7 @@
 "use strict";
 
 const PREFIX = "DB1:";
+const GZIP_PREFIX = "DB1-";
 const GRID = 8;
 const RARITY_COLOR = ["#d8d8d8", "#6fdc6f", "#5fa8ff", "#c07cff", "#ffa040", "#ff5f5f"];
 const RARITY_NAME = ["Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic"];
@@ -31,38 +32,70 @@ function encodeBuild(build) {
   return PREFIX + bytesToB64url(new TextEncoder().encode(JSON.stringify(canonical(build))));
 }
 
-// Returns { ok: true, build } or { ok: false, error }.
+// Browser gzip imports return a promise. Plain codes and Node imports return directly.
 function decodeBuild(raw) {
   let s = String(raw == null ? "" : raw).trim();
   const h = s.indexOf("#build=");
   if (h >= 0) s = s.slice(h + 7).trim();
   try { s = decodeURIComponent(s); } catch (_) { /* keep as is */ }
-  if (!s.startsWith(PREFIX)) return { ok: false, error: "code must start with DB1:" };
+  if (s.startsWith(GZIP_PREFIX)) return decodeGzipBuild(s.slice(GZIP_PREFIX.length));
+  if (!s.startsWith(PREFIX)) return { ok: false, error: "code must start with DB1: or DB1-" };
   let b64 = s.slice(PREFIX.length);
   if (!b64 || !/^[A-Za-z0-9_-]+$/.test(b64) || b64.length % 4 === 1) return { ok: false, error: "invalid base64url" };
   b64 = b64.replace(/-/g, "+").replace(/_/g, "/");
   while (b64.length % 4) b64 += "=";
-  let data;
+  try {
+    const bin = atob(b64);
+    return decodeBuildBytes(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
+  } catch (_) {
+    return { ok: false, error: "payload is not valid UTF-8 JSON" };
+  }
+}
+
+function decodeGzipBuild(b64) {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return { ok: false, error: "invalid base64" };
+  const gzipError = { ok: false, error: "payload is not valid gzip" };
   try {
     const bin = atob(b64);
     const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    if (typeof module !== "undefined" && module.exports) {
+      return decodeBuildBytes(require("node:zlib").gunzipSync(bytes), true);
+    }
+    if (typeof DecompressionStream === "undefined") return { ok: false, error: "gzip import is unavailable in this browser" };
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).arrayBuffer().then((buffer) => decodeBuildBytes(buffer, true), () => gzipError);
+  } catch (_) {
+    return gzipError;
+  }
+}
+
+function decodeBuildBytes(bytes, compressed = false) {
+  let data;
+  try {
     data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (_) {
     return { ok: false, error: "payload is not valid UTF-8 JSON" };
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return { ok: false, error: "root must be an object" };
   if (data.v !== 1) return { ok: false, error: "unsupported version" };
-  if (!Array.isArray(data.i)) return { ok: false, error: "missing item list" };
+  const entries = compressed ? data.l : data.i;
+  if (!Array.isArray(entries)) return { ok: false, error: "missing item list" };
   const items = [];
-  for (const e of data.i) {
+  for (const e of entries) {
     if (!e || typeof e !== "object" || !e.id) continue;
-    const item = { id: String(e.id).split("#")[0], p: e.p === "core" ? "core" : "flex", lv: Math.max(1, Math.trunc(Number(e.lv) || 1)) };
-    const at = e.at;
+    const id = String(e.id).split("#")[0];
+    if (compressed && !id) continue;
+    const level = compressed ? /#L([0-9]+)$/.exec(String(e.id))?.[1] : e.lv;
+    const item = { id, p: compressed || e.p === "core" ? "core" : "flex", lv: Math.max(1, Math.trunc(Number(level) || 1)) };
+    const at = compressed ? [e.x, e.y, e.r] : e.at;
     if (Array.isArray(at) && at.length === 3 && at.every(Number.isInteger) &&
         at[0] >= 0 && at[0] < GRID && at[1] >= 0 && at[1] < GRID && at[2] >= 0 && at[2] <= 3) item.at = at.slice();
     items.push(item);
   }
-  return { ok: true, build: { v: 1, c: typeof data.c === "string" ? data.c : "", n: typeof data.n === "string" ? data.n : "", i: items } };
+  const hero = compressed ? data.h : data.c;
+  const build = { v: 1, c: typeof hero === "string" ? hero : "", n: !compressed && typeof data.n === "string" ? data.n : "", i: items };
+  if (compressed && Object.hasOwn(data, "f")) build.f = data.f;
+  return { ok: true, build };
 }
 
 // ---------- Polyomino math ----------
@@ -95,6 +128,7 @@ if (typeof document !== "undefined") (function app() {
   let held = null;            // { id, rot, from } item being placed or moved
   let hover = null;           // [x, y] grid cell under the pointer
   let dragMoved = false;
+  let buildLoad = 0;
   const filters = { q: "", slot: "", rarity: "", tags: new Set() };
 
   const svgEl = (tag, attrs) => {
@@ -427,16 +461,19 @@ if (typeof document !== "undefined") (function app() {
 
   // Persist to the URL hash and code box, then redraw.
   function commit() {
+    buildLoad++;
     const code = encodeBuild(state);
     $("code").value = code;
     history.replaceState(null, "", "#build=" + code);
     render();
   }
 
-  function loadCode(raw, quiet) {
-    const res = decodeBuild(raw);
-    if (!res.ok) { if (!quiet) setCodeStatus("Invalid code: " + res.error, false); return false; }
-    state = { c: res.build.c, n: res.build.n, i: res.build.i };
+  async function loadCode(raw) {
+    const load = ++buildLoad;
+    const res = await decodeBuild(raw);
+    if (load !== buildLoad) return true;
+    if (!res.ok) { setCodeStatus("Invalid code: " + res.error, false); return false; }
+    state = res.build;
     selected = -1; held = null;
     const unknown = state.i.filter((e) => !byId.has(e.id)).length;
     setCodeStatus(`Loaded ${state.i.length} items` + (unknown ? `, ${unknown} not in catalog` : ""), true);
@@ -571,6 +608,7 @@ if (typeof document !== "undefined") (function app() {
   });
   window.addEventListener("hashchange", () => {
     if (location.hash.startsWith("#build=") && location.hash.slice(7) !== encodeBuild(state)) loadCode(location.hash);
+    else buildLoad++;
   });
 
   // ---------- Boot ----------
@@ -588,6 +626,6 @@ if (typeof document !== "undefined") (function app() {
       notice("Click Import items.json to load a catalog.");
       renderFilters();
     }
-    if (!(location.hash.startsWith("#build=") && loadCode(location.hash))) commit();
+    if (!(location.hash.startsWith("#build=") && await loadCode(location.hash))) commit();
   })();
 })();

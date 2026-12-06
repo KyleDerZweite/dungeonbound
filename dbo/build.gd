@@ -1,11 +1,12 @@
 extends RefCounted
-# Build codes from the online planner (docs/planner): "DB1:" + base64url(JSON), no padding.
+# Build codes: "DB1:" + base64url(JSON) or "DB1-" + base64(gzip(JSON)).
 # JSON: {v: 1, c: hero id, n?: name, i: [{id, p?: "core"|"flex", lv?: >= 2, at?: [x, y, rot]}]}
 # The overlay uses a decoded build to highlight wanted items and to bias Smart Auto-Pick.
 
 const S = preload("res://dbo/state.gd")
 
 const PREFIX := "DB1:"
+const GZIP_PREFIX := "DB1-"
 const URL_MARK := "#build="
 const B64URL_CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -18,40 +19,65 @@ static func decode(raw: String) -> Dictionary:
 		code = code.substr(mark + URL_MARK.length()).strip_edges()
 	if code == "":
 		return _fail("empty code")
-	if not code.begins_with(PREFIX):
-		return _fail("not a DB1: build code")
-	var body := code.substr(PREFIX.length())
-	if body == "" or body.length() % 4 == 1:
-		return _fail("bad base64")
-	for ch in body:
-		if not B64URL_CHARS.contains(ch):
+	var compressed := code.begins_with(GZIP_PREFIX)
+	var bytes: PackedByteArray
+	if compressed:
+		var payload := code.substr(GZIP_PREFIX.length()).replace("+", "%2B").uri_decode()
+		bytes = Marshalls.base64_to_raw(payload)
+		if bytes.is_empty():
 			return _fail("bad base64")
-	var b64 := body.replace("-", "+").replace("_", "/")
-	while b64.length() % 4 != 0:
-		b64 += "="
-	var bytes := Marshalls.base64_to_raw(b64)
-	if bytes.is_empty():
-		return _fail("bad base64")
+		bytes = bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+		if bytes.is_empty():
+			return _fail("bad gzip")
+	else:
+		if not code.begins_with(PREFIX):
+			return _fail("expected a DB1: or DB1- build code")
+		var body := code.substr(PREFIX.length())
+		if body == "" or body.length() % 4 == 1:
+			return _fail("bad base64")
+		for ch in body:
+			if not B64URL_CHARS.contains(ch):
+				return _fail("bad base64")
+		var b64 := body.replace("-", "+").replace("_", "/")
+		while b64.length() % 4 != 0:
+			b64 += "="
+		bytes = Marshalls.base64_to_raw(b64)
+		if bytes.is_empty():
+			return _fail("bad base64")
 	var data = JSON.parse_string(bytes.get_string_from_utf8())
 	if typeof(data) != TYPE_DICTIONARY:
 		return _fail("not a JSON object")
 	var v = data.get("v")
 	if not (typeof(v) in [TYPE_INT, TYPE_FLOAT]) or int(v) != 1:
 		return _fail("unsupported version")
-	if typeof(data.get("i")) != TYPE_ARRAY:
+	var list_key := "l" if compressed else "i"
+	if typeof(data.get(list_key)) != TYPE_ARRAY:
 		return _fail("missing item list")
 
 	var items: Array = []
 	var by_id := {}
-	for e in data["i"]:
+	for e in data[list_key]:
 		if typeof(e) != TYPE_DICTIONARY:
 			continue
-		var id := str(e.get("id", "")).split("#")[0].strip_edges()
+		var id_parts := str(e.get("id", "")).split("#", true, 1)
+		var id := id_parts[0].strip_edges()
 		if id == "":
 			continue
-		var entry := {"id": id, "p": "core" if str(e.get("p", "flex")) == "core" else "flex",
-			"lv": maxi(1, int(e["lv"]) if typeof(e.get("lv")) in [TYPE_INT, TYPE_FLOAT] else 1)}
-		var at = e.get("at")
+		var priority := "core" if compressed or str(e.get("p", "flex")) == "core" else "flex"
+		var level := 1
+		var at
+		if compressed:
+			if id_parts.size() == 2 and id_parts[1].begins_with("L"):
+				var suffix := id_parts[1].substr(1)
+				if suffix.is_valid_int():
+					level = int(suffix)
+			if typeof(e.get("x")) in [TYPE_INT, TYPE_FLOAT] and typeof(e.get("y")) in [TYPE_INT, TYPE_FLOAT] and typeof(e.get("r")) in [TYPE_INT, TYPE_FLOAT]:
+				at = [e["x"], e["y"], e["r"]]
+		else:
+			if typeof(e.get("lv")) in [TYPE_INT, TYPE_FLOAT]:
+				level = int(e["lv"])
+			at = e.get("at")
+		var entry := {"id": id, "p": priority, "lv": maxi(1, level)}
 		if typeof(at) == TYPE_ARRAY and at.size() == 3:
 			entry["at"] = [int(at[0]), int(at[1]), int(at[2])]
 		items.append(entry)
@@ -59,7 +85,11 @@ static func decode(raw: String) -> Dictionary:
 		var old = by_id.get(id)
 		if old == null or _rank(entry) > _rank(old):
 			by_id[id] = entry
-	return {"ok": true, "v": 1, "c": str(data.get("c", "")), "n": str(data.get("n", "")), "i": items, "by_id": by_id}
+	var build := {"ok": true, "v": 1, "c": str(data.get("h" if compressed else "c", "")),
+		"n": "" if compressed else str(data.get("n", "")), "i": items, "by_id": by_id}
+	if compressed and data.has("f"):
+		build["f"] = data["f"]
+	return build
 
 
 ## A build ({c, n, i}) -> its canonical "DB1:" code (same bytes as the planner's encoder).
