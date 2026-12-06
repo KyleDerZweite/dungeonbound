@@ -49,8 +49,8 @@ func advise(root: Node, snap: Dictionary, gold: int, prefight_ratio: float) -> D
 		return {"marks": [], "summary": I18n.t("path_unavailable")}
 
 	var coop := root.get_node_or_null("Coop")
-	var reveal := S.call0(roguelite, "reveals_unknown") == true
-	var coop_paths := S.call0(coop, "paths_on") == true and _accepts_two_args(coop, "room_kind")
+	var reveal: bool = bool(S.call0(roguelite, "reveals_unknown"))
+	var coop_paths: bool = bool(S.call0(coop, "paths_on")) and _accepts_two_args(coop, "room_kind")
 	var run = S.p(root.get_node_or_null("Global"), "current_run")
 	var floor = S.p(round_data, "floor", S.p(run, "floor_number"))
 	var enum_names := _room_enum_names([map_prop, frame, coop if coop_paths else null])
@@ -262,8 +262,8 @@ static func _room_kind(room, round_data, floor, coop: Node, reveal: bool, enum_n
 	var shown := _kind_name(S.p(room, "display_kind", S.p(room, "label")), enum_names)
 	var raw = S.p(room, "kind", S.p(room, "room_kind", S.p(room, "type", room)))
 	var kind := _kind_name(raw, enum_names)
-	var hidden := shown == "?" or kind == "?" or S.p(room, "hidden", S.p(room, "is_hidden")) == true or (
-		S.p(room, "unknown", S.p(room, "is_unknown")) == true or S.p(room, "revealed") == false or S.p(room, "visible") == false)
+	var hidden: bool = shown == "?" or kind == "?" or bool(S.p(room, "hidden", S.p(room, "is_hidden"))) or (
+		bool(S.p(room, "unknown", S.p(room, "is_unknown"))) or S.p(room, "revealed") is bool and not S.p(room, "revealed") or S.p(room, "visible") is bool and not S.p(room, "visible"))
 	if hidden and not reveal:
 		return "?"
 	if reveal:
@@ -307,7 +307,7 @@ static func _scoring_context(root: Node, snap: Dictionary, roguelite: Node, gold
 	if S.is_num(hearts) and hearts <= 3:
 		healing += 2.0
 	var inv = S.inventory_of(root, snap["char_id"])
-	var can_merge := S.call0(inv, "has_any_merge") == true
+	var can_merge: bool = bool(S.call0(inv, "has_any_merge"))
 	var free_slots := 0
 	for item in snap["equipped"]:
 		free_slots += maxi(0, S.free_gem_slots(item))
