@@ -4,11 +4,7 @@ const S = preload("res://dbo/state.gd")
 const I18n = preload("res://dbo/i18n.gd")
 
 const MAP_PATH := "GamePanelFrame/SubViewportContainer/SubViewport/MapProp"
-const ROUTE_FIELDS := [
-	"lanes", "paths", "routes", "branches", "fork_options", "choices", "fork",
-	"plan", "layout", "map", "map_data", "data", "rooms", "stops",
-]
-const ROOM_FIELDS := ["rooms", "stops", "tiles", "contents", "kinds", "slots"]
+const EXIT_OFFSETS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const ROOM_NAMES := {
 	"shop": "shop", "merchant": "shop", "upgrade": "upgrade",
 	"wheel": "wheel", "wheel_of_fortune": "wheel", "slots": "slots", "slot_machine": "slots",
@@ -41,36 +37,21 @@ func advise(root: Node, snap: Dictionary, gold: int, prefight_ratio: float) -> D
 	var map_prop := frame.get_node_or_null(MAP_PATH)
 	var roguelite := root.get_node_or_null("Roguelite")
 	var round_data = S.p(roguelite, "round", {})
-	var routes := _routes(map_prop, buttons)
-	if routes.is_empty():
-		routes = _routes(round_data, buttons)
+	var routes := _map_routes(map_prop, buttons)
 	if routes.is_empty():
 		_report(round_data, map_prop)
 		return {"marks": [], "summary": I18n.t("path_unavailable")}
 
-	var coop := root.get_node_or_null("Coop")
-	var reveal: bool = bool(S.call0(roguelite, "reveals_unknown"))
-	var coop_paths: bool = bool(S.call0(coop, "paths_on")) and _accepts_two_args(coop, "room_kind")
-	var run = S.p(root.get_node_or_null("Global"), "current_run")
-	var floor = S.p(round_data, "floor", S.p(run, "floor_number"))
-	var enum_names := _room_enum_names([map_prop, frame, coop if coop_paths else null])
 	var context := _scoring_context(root, snap, roguelite, gold, prefight_ratio)
 	var results: Dictionary = {}
 	var best := 0
-	var unresolved := false
 	for lane in buttons:
-		var kinds: Array = []
-		for room in routes[lane]:
-			var kind := _room_kind(room, round_data, floor, coop if coop_paths else null, reveal, enum_names)
-			unresolved = unresolved or kind.is_empty()
-			kinds.append("?" if kind.is_empty() else kind)
+		var kinds: Array = routes[lane]
 		var result := _score(kinds, context)
 		results[lane] = result
 		if result["known"] > 0 and (best == 0 or result["score"] > results[best]["score"] or (
 				result["score"] == results[best]["score"] and lane < best)):
 			best = lane
-	if unresolved:
-		_report(round_data, map_prop)
 	if best == 0:
 		return {"marks": [], "summary": I18n.t("path_no_visible")}
 
@@ -145,156 +126,72 @@ static func _path_buttons(panel: Control) -> Dictionary:
 	return found
 
 
-static func _routes(source, buttons: Dictionary, depth := 0) -> Dictionary:
-	if buttons.is_empty() or source == null or depth > 3:
+static func _map_routes(map_prop: Node, buttons: Dictionary) -> Dictionary:
+	var canvas = S.p(map_prop, "_canvas")
+	var layout = S.p(canvas, "layout")
+	var labels = S.p(canvas, "labels")
+	var end_gold = S.p(canvas, "end_gold")
+	var width = S.p(layout, "width")
+	var height = S.p(layout, "height")
+	var passages = S.p(layout, "open")
+	if buttons.is_empty() or not labels is Dictionary or not end_gold is Dictionary:
 		return {}
+	if not width is int or not height is int or width <= 0 or height <= 0:
+		return {}
+	if not (passages is PackedByteArray or passages is PackedInt32Array or passages is PackedInt64Array or passages is Array):
+		return {}
+	if passages.size() != width * height:
+		return {}
+
+	var ends: Array = end_gold.keys()
+	if ends.size() != buttons.size():
+		return {}
+	var bounds := Rect2i(0, 0, width, height)
+	for end in ends:
+		if not end is Vector2i or not bounds.has_point(end):
+			return {}
+	# The fork panel numbers its buttons from left to right on the map.
+	ends.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
 	var routes := {}
 	for lane in buttons:
-		var value = _lane_at(source, lane)
-		var rooms := _rooms(value)
-		if rooms.is_empty():
-			break
-		routes[lane] = rooms
-	if routes.size() == buttons.size():
-		return routes
-	for field in ROUTE_FIELDS:
-		var nested = _field(source, field)
-		var candidate := _routes(nested, buttons, depth + 1)
-		if not candidate.is_empty():
-			return candidate
-	return {}
+		if lane > ends.size():
+			return {}
+		routes[lane] = _lane_kinds(ends[lane - 1], bounds, passages, labels)
+	return routes
 
 
-static func _lane_at(source, lane: int):
-	if source is Array:
-		return source[lane - 1] if lane <= source.size() else null
-	if source is Dictionary:
-		var index := lane - 1 if source.has(0) or source.has("0") else lane
-		var indexed = source.get(index, source.get(str(index)))
-		if indexed != null:
-			return indexed
-	for key in ["path_%d", "lane_%d", "Path%d", "PATH %d"]:
-		var named = _field(source, key % lane)
-		if named != null:
-			return named
-	return null
+static func _lane_kinds(end: Vector2i, bounds: Rect2i, passages, labels: Dictionary) -> Array:
+	var kinds: Array = []
+	var cell := end
+	var previous := end
+	var visited := {}
+	while not visited.has(cell):
+		visited[cell] = true
+		var exits: int = passages[cell.y * bounds.size.x + cell.x]
+		var next := cell
+		# Walk from the goal until the route rejoins another lane at a junction.
+		for direction in EXIT_OFFSETS.size():
+			var neighbor: Vector2i = cell + EXIT_OFFSETS[direction]
+			if (exits & (1 << direction)) == 0 or neighbor == previous or not bounds.has_point(neighbor):
+				continue
+			if next != cell:
+				return kinds
+			next = neighbor
+		var kind := _visible_kind(labels.get(cell, ""))
+		if not kind.is_empty():
+			kinds.append(kind)
+		previous = cell
+		cell = next
+	return kinds
 
 
-static func _field(source, key: String):
-	var value = S.p(source, key)
-	return value if value != null else S.p(source, "_" + key)
-
-
-static func _rooms(value) -> Array:
-	if value is Array or value is PackedStringArray or value is PackedInt32Array or value is PackedInt64Array:
-		return Array(value)
-	for key in ROOM_FIELDS:
-		var entries = _field(value, key)
-		if entries is Array or entries is PackedStringArray or entries is PackedInt32Array or entries is PackedInt64Array:
-			var rooms := Array(entries)
-			if key == "slots":
-				return rooms.map(func(entry): return {"slot": entry} if entry is int else entry)
-			return rooms
-		if entries is Dictionary:
-			return _rooms_by_slot(entries)
-	return []
-
-
-static func _rooms_by_slot(entries: Dictionary) -> Array:
-	var keys := entries.keys()
-	for key in keys:
-		if not str(key).is_valid_int():
-			return []
-	keys.sort_custom(func(a, b): return int(a) < int(b))
-	var rooms: Array = []
-	for key in keys:
-		var room = entries[key]
-		if room is Dictionary:
-			var data: Dictionary = room.duplicate()
-			data.merge({"slot": int(key)})
-			rooms.append(data)
-		else:
-			rooms.append({"kind": room, "slot": int(key)})
-	return rooms
-
-
-static func _accepts_two_args(node: Node, method: String) -> bool:
-	if node != null and node.has_method(method):
-		for info in node.get_method_list():
-			if info.name == method:
-				var args: Array = info.args
-				return args.size() >= 2 and args.size() - info.default_args.size() <= 2
-	return false
-
-
-static func _room_enum_names(nodes: Array) -> Dictionary:
-	var names := {}
-	for node in nodes:
-		if node == null:
-			continue
-		var script = node.get_script()
-		while script is GDScript:
-			var constants: Dictionary = script.get_script_constant_map()
-			for field in ["RoomKind", "TileKind", "EncounterKind"]:
-				var kinds = constants.get(field)
-				if kinds is Dictionary:
-					for name in kinds:
-						var id = kinds[name]
-						var kind := _kind_name(name, {})
-						if id is int and not kind.is_empty() and not names.has(id):
-							names[id] = kind
-			script = script.get_base_script()
-	return names
-
-
-static func _kind_name(value, enum_names: Dictionary) -> String:
-	if value is int:
-		return enum_names.get(value, "")
-	if value is String or value is StringName:
-		var name := String(value).strip_edges().to_lower().replace(" ", "_").replace("-", "_")
+static func _visible_kind(label) -> String:
+	if label is String or label is StringName:
+		var name := String(label).strip_edges().to_lower().replace(" ", "_").replace("-", "_")
 		if name.begins_with("?"):
 			return "?"
-		return ROOM_NAMES.get(name.trim_prefix("room_").trim_prefix("tile_"), "")
+		return ROOM_NAMES.get(name, "")
 	return ""
-
-
-static func _room_kind(room, round_data, floor, coop: Node, reveal: bool, enum_names: Dictionary) -> String:
-	var shown := _kind_name(S.p(room, "display_kind", S.p(room, "label")), enum_names)
-	var raw = S.p(room, "kind", S.p(room, "room_kind", S.p(room, "type", room)))
-	var kind := _kind_name(raw, enum_names)
-	var hidden: bool = shown == "?" or kind == "?" or bool(S.p(room, "hidden", S.p(room, "is_hidden"))) or (
-		bool(S.p(room, "unknown", S.p(room, "is_unknown"))) or S.p(room, "revealed") is bool and not S.p(room, "revealed") or S.p(room, "visible") is bool and not S.p(room, "visible"))
-	if hidden and not reveal:
-		return "?"
-	if reveal:
-		var actual := _kind_name(S.p(room, "actual_kind", S.p(room, "revealed_kind")), enum_names)
-		if not actual.is_empty() and actual != "?":
-			return actual
-	if not shown.is_empty() and shown != "?":
-		return shown
-
-	# Slot lookups can expose a hidden roll. An unlabelled slot needs explicit
-	# visibility or the reveal relic before its kind can be consulted.
-	var known := not kind.is_empty() and kind != "?"
-	var slot = S.p(room, "slot", S.p(room, "room_slot"))
-	if not slot is int or slot < 0:
-		return "?" if hidden else kind
-	if not reveal and not known and S.p(room, "revealed") != true and (
-			S.p(room, "visible") != true and S.p(room, "hidden", S.p(room, "is_hidden")) != false):
-		return "?"
-	var room_floor = S.p(room, "floor", S.p(room, "floor_number", floor))
-	if coop != null and room_floor is int and room_floor > 0:
-		var coop_kind := _kind_name(coop.call("room_kind", room_floor, slot), enum_names)
-		if not coop_kind.is_empty():
-			return coop_kind
-	if known:
-		return kind
-	var kinds = S.p(round_data, "kinds")
-	if room_floor == floor and kinds is Dictionary:
-		var saved_kind := _kind_name(kinds.get(slot, kinds.get(str(slot))), enum_names)
-		if not saved_kind.is_empty():
-			return saved_kind
-	return "?" if hidden else ""
 
 
 static func _scoring_context(root: Node, snap: Dictionary, roguelite: Node, gold: int, ratio: float) -> Dictionary:
