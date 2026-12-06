@@ -130,7 +130,7 @@ var _last_real := 0.0
 var _game_t := 0.0
 var _sweep_last_f := -1.0
 var _sweep_last_t := 0.0
-var _stats := Stats.new()
+var _trigger_stats := Stats.new()
 var _equipped_cache: Array = []
 var _lang_mode := ""
 var _settings_was_open := false
@@ -299,7 +299,7 @@ func _on_loot(item) -> void:
 
 
 func _on_battle() -> void:
-	_stats.on_battle_started()
+	_trigger_stats.on_battle_started()
 	_reset_auto_battle()
 	_drops.clear()
 	_sweep_last_f = -1.0
@@ -307,7 +307,7 @@ func _on_battle() -> void:
 
 
 func _on_piece_triggered(placement) -> void:
-	if typeof(placement) == TYPE_DICTIONARY and _stats.on_piece_triggered(placement, _equipped_cache):
+	if typeof(placement) == TYPE_DICTIONARY and _trigger_stats.on_piece_triggered(placement, _equipped_cache):
 		_dirty = true
 
 
@@ -319,7 +319,7 @@ func _on_locale_changed(_code) -> void:
 
 
 func _on_reset_stats() -> void:
-	_stats.reset_run()
+	_trigger_stats.reset_run()
 	_dirty = true
 
 
@@ -395,6 +395,12 @@ func _process(delta: float) -> void:
 	_tick_auto_battle(real)
 	_tick_automation(real)
 	if not shown or paused:
+		if settings_ui.is_advanced_open():
+			_poll_t += real
+			if _dirty or _poll_t >= FULL_REFRESH:
+				_dirty = false
+				_poll_t = 0.0
+				_refresh_advanced_tab()
 		return
 
 	_poll_t += real
@@ -561,7 +567,7 @@ func _refresh() -> void:
 		weights = Score.load_weights(_char)
 		_build_status()  # the "char mismatch" hint depends on the hero
 	_in_run = bool(snap["in_run"])
-	_stats.sync_run(_in_run, int(snap["run_seed"]))
+	_trigger_stats.sync_run(_in_run, int(snap["run_seed"]))
 	_equipped_cache = snap["equipped"]
 	if snap["in_run"] and snap["run_seed"] != _debug_seed and _on("debug_file"):
 		_debug_seed = snap["run_seed"]
@@ -797,7 +803,7 @@ func _refresh() -> void:
 		ui.render_adv_tooltip(_adv_tooltip_text(root, snap, equipped, ctx), S.hovered_control(root), S.item_compare_rect(root))
 	else:
 		ui.render_adv_tooltip("", null)
-	if settings_ui.is_open():
+	if settings_ui.is_advanced_open():
 		settings_ui.render_advanced_table(_advanced_table_rows(root, snap, equipped))
 	_scaling_panel(root, snap, loot, picks, equipped, ctx)
 	_stats_list(root, snap)
@@ -1933,8 +1939,8 @@ func _adv_tooltip_text(root: Node, snap: Dictionary, equipped: Array, ctx: Dicti
 			header += "  [b][color=#%s][lb]%s][/color][/b]" % [bcol, _esc(badge)]
 	lines.append(header)
 
-	var counts := _stats.counts_for(it)
-	var info := _stats.analyze_triggers(it, root, snap["equipped"], _resolver, _char)
+	var counts := _trigger_stats.counts_for(it)
+	var info := _trigger_stats.analyze_triggers(it, root, snap["equipped"], _resolver, _char)
 	var cap: int = int(info["cap"])
 	if info["has_triggers"] or int(counts["total"]) > 0:
 		var last_str := "%d / %d" % [counts["last"], cap] if cap > 0 else "%d" % counts["last"]
@@ -1953,6 +1959,8 @@ func _adv_tooltip_text(root: Node, snap: Dictionary, equipped: Array, ctx: Dicti
 			lines.append("  • %s [color=%s](%s)[/color]" % [_esc(str(src["name"])), DIM, _esc(str(src["reason"]))])
 		if sources.size() > 6:
 			lines.append("  [color=%s]%s[/color]" % [DIM, I18n.t("tip_more", [sources.size() - 6])])
+	elif bool(info.get("unresolved", false)):
+		lines.append("[color=%s]%s[/color]" % [DIM, I18n.t("tip_triggers_unknown")])
 	elif str(S.p(it, "react_to", "")).strip_edges() != "":
 		lines.append("[color=%s]%s[/color]" % [DIM, I18n.t("tip_no_triggers")])
 
@@ -1961,21 +1969,47 @@ func _adv_tooltip_text(root: Node, snap: Dictionary, equipped: Array, ctx: Dicti
 	var per_cell: float = float(an["score"]) / float(cells)
 	var score_line := "[color=%s]%s[/color] [b]%.0f[/b]  ·  [color=%s]%s[/color] [b]%.1f[/b]" % [
 		DIM, I18n.t("tip_score"), an["score"], DIM, I18n.t("tip_per_cell"), per_cell]
+	var parts: Array = []
+	var sv: float = float(an.get("stat_score", 0.0))
+	if absf(sv) >= 0.5:
+		parts.append("%s %.0f" % [I18n.t("tip_stats"), sv])
 	var fxv: float = float(an["fx"]["value"])
-	if fxv >= 0.5:
-		score_line += "\n[color=%s](%s %.0f · %s %s %.0f%s)[/color]" % [
-			DIM, I18n.t("tip_stats"), an["stat_score"], I18n.t("tip_fx"),
-			_grade(fxv), fxv, "~" if an["fx"]["rough"] else ""]
+	if absf(fxv) >= 0.5:
+		parts.append("%s %s %.0f%s" % [I18n.t("tip_fx"), _grade(fxv), fxv, "~" if an["fx"]["rough"] else ""])
+	var pv: float = float(an.get("pos", {}).get("value", 0.0))
+	if absf(pv) >= 0.5:
+		parts.append("%s %.0f" % [I18n.t("tip_pos"), pv])
+	var scv: float = float(an.get("scale", {}).get("value", 0.0))
+	if absf(scv) >= 0.5:
+		parts.append("%s %.0f" % [I18n.t("tip_scale"), scv])
+	if not parts.is_empty():
+		score_line += "\n[color=%s](%s)[/color]" % [DIM, " · ".join(PackedStringArray(parts))]
 	lines.append(score_line)
 	return "\n".join(PackedStringArray(lines))
+
+
+func _refresh_advanced_tab() -> void:
+	var root := get_tree().root
+	var snap := S.snapshot(root)
+	_in_run = bool(snap["in_run"])
+	_trigger_stats.sync_run(_in_run, int(snap["run_seed"]))
+	if not _in_run:
+		settings_ui.render_advanced_table([])
+		return
+	var ctx := _context(root, snap)
+	var equipped: Array = []
+	for it in snap["equipped"]:
+		var a := Score.analyze(it, ctx, weights)
+		equipped.append({"item": it, "score": a["score"]})
+	settings_ui.render_advanced_table(_advanced_table_rows(root, snap, equipped))
 
 
 func _advanced_table_rows(root: Node, snap: Dictionary, equipped: Array) -> Array:
 	var entries: Array = []
 	for e in equipped:
 		var it = e["item"]
-		var counts := _stats.counts_for(it)
-		var info := _stats.analyze_triggers(it, root, snap["equipped"], _resolver, _char)
+		var counts := _trigger_stats.counts_for(it)
+		var info := _trigger_stats.analyze_triggers(it, root, snap["equipped"], _resolver, _char)
 		entries.append({
 			"item": it,
 			"last": int(counts["last"]),

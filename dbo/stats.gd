@@ -6,8 +6,8 @@ extends RefCounted
 const S = preload("res://dbo/state.gd")
 const I18n = preload("res://dbo/i18n.gd")
 
-var last_fight := {}   # base_id -> int (active / most recent fight)
-var run_total := {}    # base_id -> int (cumulative across the run)
+var last_fight := {}   # item instance_id -> int (active / most recent fight)
+var run_total := {}    # item instance_id -> int (cumulative across the run)
 var fights := 0
 var _run_seed := 0
 var _cap_cache := {}   # item instance_id -> int
@@ -39,30 +39,23 @@ func reset_run() -> void:
 
 func on_piece_triggered(placement: Dictionary, equipped_items: Array) -> bool:
 	var it = placement.get("item")
-	if not S.is_item(it):
+	if not S.is_item(it) or equipped_items.is_empty():
 		return false
-	var id := S.base_id(it)
-	if id == "":
+	if not equipped_items.has(it):
 		return false
-	if not equipped_items.is_empty():
-		var mine := equipped_items.has(it)
-		if not mine:
-			for eq in equipped_items:
-				if S.base_id(eq) == id:
-					mine = true
-					break
-		if not mine:
-			return false
-	last_fight[id] = int(last_fight.get(id, 0)) + 1
-	run_total[id] = int(run_total.get(id, 0)) + 1
+	var iid: int = it.get_instance_id()
+	last_fight[iid] = int(last_fight.get(iid, 0)) + 1
+	run_total[iid] = int(run_total.get(iid, 0)) + 1
 	return true
 
 
 func counts_for(it) -> Dictionary:
-	var id := S.base_id(it)
+	if not S.is_item(it):
+		return {"last": 0, "total": 0}
+	var iid: int = it.get_instance_id()
 	return {
-		"last": int(last_fight.get(id, 0)),
-		"total": int(run_total.get(id, 0)),
+		"last": int(last_fight.get(iid, 0)),
+		"total": int(run_total.get(iid, 0)),
 	}
 
 
@@ -98,9 +91,9 @@ func trigger_cap(it, placement: Dictionary, resolver) -> int:
 	return cap
 
 
-## "What actually triggers this?" -> {has_triggers, sources: [{item, name, reason}], cap, self_label}.
+## "What actually triggers this?" -> {has_triggers, sources: [{item, name, reason}], cap, self_label, unresolved}.
 func analyze_triggers(it, root: Node, equipped_items: Array, resolver = null, char_id := "") -> Dictionary:
-	var out := {"has_triggers": false, "sources": [], "cap": 0, "self_label": ""}
+	var out := {"has_triggers": false, "sources": [], "cap": 0, "self_label": "", "unresolved": false}
 	if not S.is_item(it):
 		return out
 	var inv = S.inventory_of(root, char_id)
@@ -127,8 +120,13 @@ func analyze_triggers(it, root: Node, equipped_items: Array, resolver = null, ch
 	var seen := {}
 
 	# Branch 1: Reactive items (react_to != "")
+	var unresolved := false
 	if react_to != "":
-		if not eq_placements.is_empty():
+		var use_engine: bool = resolver != null and is_instance_valid(resolver) \
+			and resolver.has_method("reacts_to") and not my_pl.is_empty() and not eq_placements.is_empty()
+		if not use_engine and not _react_rule_known(react_to):
+			unresolved = true
+		elif use_engine:
 			for other_pl in eq_placements:
 				if typeof(other_pl) != TYPE_DICTIONARY:
 					continue
@@ -138,11 +136,7 @@ func analyze_triggers(it, root: Node, equipped_items: Array, resolver = null, ch
 				var reason := _can_trigger(other)
 				if reason == "":
 					continue
-				if resolver != null and is_instance_valid(resolver) and resolver.has_method("reacts_to") \
-						and not my_pl.is_empty():
-					if not bool(resolver.call("reacts_to", my_pl, other_pl, eq_placements, react_to)):
-						continue
-				elif not _react_matches_fallback(react_to, other):
+				if not bool(resolver.call("reacts_to", my_pl, other_pl, eq_placements, react_to)):
 					continue
 				seen[other] = true
 				sources.append({"item": other, "name": str(S.p(other, "display_name", "?")), "reason": reason})
@@ -192,28 +186,11 @@ func analyze_triggers(it, root: Node, equipped_items: Array, resolver = null, ch
 					seen[other] = true
 					sources.append({"item": other, "name": str(S.p(other, "display_name", "?")), "reason": I18n.t("trig_repeat_adj")})
 
-	# Branch 3: Passive tag synergy fallback (when no trigger sources were found)
-	if sources.is_empty():
-		var wants := S.tag_wants(it)
-		if not wants.is_empty():
-			for other in equipped_items:
-				if not S.is_item(other) or other == it or seen.has(other):
-					continue
-				var otags := S.item_tags(other)
-				for tag in wants:
-					if otags.has(tag):
-						seen[other] = true
-						sources.append({
-							"item": other,
-							"name": str(S.p(other, "display_name", "?")),
-							"reason": I18n.t("trig_tag_match", [tag]),
-						})
-						break
-
 	out["has_triggers"] = has_triggers
 	out["sources"] = sources
 	out["cap"] = cap
 	out["self_label"] = self_label
+	out["unresolved"] = unresolved
 	return out
 
 
@@ -234,15 +211,22 @@ func _can_trigger(other) -> String:
 
 
 func _trigger_label(it) -> String:
+	var parts: Array = []
 	var tt := str(S.p(it, "trigger_type", "")).strip_edges().to_lower()
 	if tt != "":
-		return _label_for_type(tt, float(S.p(it, "trigger_seconds", 0.0)))
+		var l1 := _label_for_type(tt, float(S.p(it, "trigger_seconds", 0.0)))
+		if l1 != "" and not parts.has(l1):
+			parts.append(l1)
 	var tt2 := str(S.p(it, "trigger2_type", "")).strip_edges().to_lower()
 	if tt2 != "":
-		return _label_for_type(tt2, float(S.p(it, "trigger2_seconds", 0.0)))
+		var l2 := _label_for_type(tt2, float(S.p(it, "trigger2_seconds", 0.0)))
+		if l2 != "" and not parts.has(l2):
+			parts.append(l2)
 	if str(S.p(it, "react_to", "")).strip_edges() != "":
-		return I18n.t("trig_react")
-	return ""
+		var lr := I18n.t("trig_react")
+		if lr != "" and not parts.has(lr):
+			parts.append(lr)
+	return " + ".join(PackedStringArray(parts))
 
 
 func _label_for_type(tt: String, secs: float) -> String:
@@ -268,11 +252,18 @@ func _label_for_type(tt: String, secs: float) -> String:
 	return tt.replace("_", " ")
 
 
+func _react_rule_known(react_to: String) -> bool:
+	var rule := react_to.strip_edges().to_lower()
+	return rule in ["any", "other", "any_item", "item", "weapon"] or rule.begins_with("tag:")
+
+
 func _react_matches_fallback(react_to: String, other) -> bool:
 	var rule := react_to.strip_edges().to_lower()
+	if rule in ["any", "other", "any_item", "item"]:
+		return true
 	if rule.begins_with("tag:"):
 		var tag := rule.substr(4).strip_edges()
 		return tag != "" and S.item_tags(other).has(tag)
 	if rule == "weapon":
 		return int(S.p(other, "item_type", -1)) == 1
-	return true
+	return false

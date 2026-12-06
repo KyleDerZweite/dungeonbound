@@ -1141,6 +1141,9 @@ class SettingsLayer extends CanvasLayer:
 	func is_open() -> bool:
 		return _fly.is_visible_in_tree()
 
+	func is_advanced_open() -> bool:
+		return _fly.is_visible_in_tree() and _pages.size() > 2 and _pages[2].visible
+
 	func render_auto_battle(button: BaseButton, seconds: float) -> void:
 		_show_hint(_auto_battle_label, button, "Auto-start in %.1f s" % (ceilf(seconds * 10.0) / 10.0))
 
