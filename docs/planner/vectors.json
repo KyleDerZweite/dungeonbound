@@ -1,0 +1,75 @@
+{
+  "valid": [
+    {
+      "name": "minimal",
+      "data": {
+        "v": 1,
+        "c": "warrior",
+        "i": [
+          {
+            "id": "chest_legendary",
+            "p": "core"
+          }
+        ]
+      },
+      "code": "DB1:eyJ2IjoxLCJjIjoid2FycmlvciIsImkiOlt7ImlkIjoiY2hlc3RfbGVnZW5kYXJ5IiwicCI6ImNvcmUifV19"
+    },
+    {
+      "name": "full_utf8",
+      "data": {
+        "v": 1,
+        "c": "mage",
+        "n": "Frost Café",
+        "i": [
+          {
+            "id": "vowkeepers_blade",
+            "p": "core",
+            "lv": 3,
+            "at": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "id": "helmet_epic",
+            "p": "core",
+            "lv": 2,
+            "at": [
+              2,
+              0,
+              1
+            ]
+          },
+          {
+            "id": "gem_sapphire_common",
+            "p": "flex",
+            "at": [
+              4,
+              2,
+              0
+            ]
+          }
+        ]
+      },
+      "code": "DB1:eyJ2IjoxLCJjIjoibWFnZSIsIm4iOiJGcm9zdCBDYWbDqSIsImkiOlt7ImlkIjoidm93a2VlcGVyc19ibGFkZSIsInAiOiJjb3JlIiwibHYiOjMsImF0IjpbMCwwLDBdfSx7ImlkIjoiaGVsbWV0X2VwaWMiLCJwIjoiY29yZSIsImx2IjoyLCJhdCI6WzIsMCwxXX0seyJpZCI6ImdlbV9zYXBwaGlyZV9jb21tb24iLCJwIjoiZmxleCIsImF0IjpbNCwyLDBdfV19"
+    },
+    {
+      "name": "empty_items",
+      "data": {
+        "v": 1,
+        "c": "",
+        "n": "Starter",
+        "i": []
+      },
+      "code": "DB1:eyJ2IjoxLCJjIjoiIiwibiI6IlN0YXJ0ZXIiLCJpIjpbXX0"
+    }
+  ],
+  "invalid": [
+    "",
+    "DB2:e30",
+    "DB1:not!valid",
+    "DB1:e30",
+    "DB1:eyJ2IjoyLCJpIjpbXX0"
+  ]
+}

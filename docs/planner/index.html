@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dungeonbound Build Planner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="toolbar">
+  <h1>Dungeonbound Build Planner</h1>
+  <label>Hero <select id="hero"></select></label>
+  <label>Name <input id="buildName" type="text" maxlength="60" placeholder="Build name"></label>
+  <div class="actions">
+    <button id="copyCode" type="button">Copy Build Code</button>
+    <button id="copyLink" type="button">Copy Share Link</button>
+    <button id="importBtn" type="button">Import items.json</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+    <button id="clearBtn" type="button" class="danger">Clear</button>
+  </div>
+</header>
+<p id="notice" class="notice" role="status" hidden></p>
+<main class="layout">
+  <section class="panel catalog" aria-labelledby="catTitle">
+    <h2 id="catTitle">Item Catalog</h2>
+    <input id="search" type="search" placeholder="Search items…" aria-label="Search items">
+    <div class="filters">
+      <select id="slotFilter" aria-label="Slot filter"><option value="">All slots</option></select>
+      <select id="rarityFilter" aria-label="Rarity filter"><option value="">All rarities</option></select>
+    </div>
+    <div id="tagPills" class="pills" aria-label="Tag filters"></div>
+    <ul id="itemList" class="item-list"></ul>
+  </section>
+  <section class="panel board" aria-labelledby="gridTitle">
+    <h2 id="gridTitle">Equipment Grid</h2>
+    <p class="hint">Click or drag to place · <kbd>R</kbd> to rotate · Right-click or <kbd>Del</kbd> to remove · <kbd>Esc</kbd> to cancel</p>
+    <div class="grid-wrap"><svg id="grid" role="img" aria-label="8 by 8 equipment grid"></svg></div>
+    <div id="unplaced" class="unplaced"></div>
+  </section>
+  <section class="panel inspector" aria-labelledby="inspTitle">
+    <h2 id="inspTitle">Inspector</h2>
+    <div id="inspector"><p class="dim">Select a placed item.</p></div>
+    <h2>Build</h2>
+    <p id="summary" class="summary"></p>
+    <label for="code" class="dim">Build code</label>
+    <textarea id="code" rows="5" spellcheck="false"></textarea>
+    <button id="loadCode" type="button">Load Code</button>
+    <p id="codeStatus" class="dim" role="status"></p>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

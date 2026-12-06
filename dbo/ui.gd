@@ -37,6 +37,8 @@ class Marks extends Control:
 				var tp: Vector2 = m["pos"] - Vector2(tsz.x / 2.0 + 4.0, tsz.y + 4.0)
 				if m.get("left", false):  # left-aligned at pos instead of centred
 					tp = m["pos"] - Vector2(4.0, tsz.y + 4.0)
+				elif m.get("right", false):  # right edge at pos (e.g. build badges on a card's top-right corner)
+					tp = m["pos"] - Vector2(tsz.x + 4.0, tsz.y + 4.0)
 				badge_rects[i] = Rect2(tp, tsz + Vector2(8, 4))
 				var base := tp + Vector2(4, font.get_ascent(fs) + 2)
 				if m.get("plain", false):
@@ -707,6 +709,9 @@ class SettingsLayer extends CanvasLayer:
 		["wheel", "Wheel of fortune odds"],
 		["gamble", "Gambler's forge odds"],
 		["char_select", "Character select stat ranges"],
+		["-", ""],
+		["build_enabled", "Build highlighting"],
+		["@build_controls", ""],
 	]
 	const RECS := [
 		["recs", "All recommendations"],
@@ -745,6 +750,8 @@ class SettingsLayer extends CanvasLayer:
 	var _checks := {}
 	var _corner_btn: Button
 	var _size_btn: Button
+	var _build_status: Label
+	var _clear_build_btn: Button
 	var _vals := {}
 	var _anchor = null      # the game's REPORT BUG button
 	var _styled_from = null
@@ -820,6 +827,25 @@ class SettingsLayer extends CanvasLayer:
 		elif key == "@size":
 			_size_btn = _cycle_button(_next_size)
 			page.add_child(_size_btn)
+		elif key == "@build_controls":
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
+			var paste := Button.new()
+			paste.text = "Paste Build Code"
+			paste.focus_mode = Control.FOCUS_NONE
+			paste.pressed.connect(_paste_build)
+			row.add_child(paste)
+			_clear_build_btn = Button.new()
+			_clear_build_btn.text = "Clear"
+			_clear_build_btn.focus_mode = Control.FOCUS_NONE
+			_clear_build_btn.pressed.connect(_set_val.bind("build_code", ""))
+			row.add_child(_clear_build_btn)
+			page.add_child(row)
+			_build_status = Label.new()
+			_build_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_build_status.custom_minimum_size.x = 320
+			page.add_child(_build_status)
+			set_build_status("No build loaded", Color("#8a8a8a"))
 		else:
 			var cb := CheckBox.new()
 			cb.text = it[1]
@@ -875,6 +901,15 @@ class SettingsLayer extends CanvasLayer:
 		_refresh_labels()
 		if changed.is_valid():
 			changed.call(key, v)
+
+	func _paste_build() -> void:
+		_set_val("build_code", DisplayServer.clipboard_get().strip_edges())
+
+	## Status line under the build buttons (main.gd decides text and colour).
+	func set_build_status(text: String, col: Color, has_code := false) -> void:
+		_build_status.text = text
+		_build_status.add_theme_color_override("font_color", col)
+		_clear_build_btn.disabled = not has_code
 
 	func _on_toggled(on: bool, key: String) -> void:
 		_set_val(key, on)

@@ -78,6 +78,84 @@ func _dump(tag: String) -> void:
 		f.store_string("\n".join(_out) + "\n")
 		f.close()
 	print("[DBO] wrote ", path)
+	_export_items_json(exe_dir)
+
+
+# Stat fields exported for the build planner: [json key, item field, fallback field].
+const EXPORT_STATS := [["hp", "bonus_hp", "hp"], ["atk", "bonus_atk", "atk"], ["armor", "bonus_armor", "armor"],
+	["speed", "bonus_speed", "speed"], ["crit", "bonus_crit", "crit"], ["dodge", "bonus_dodge", "dodge"],
+	["lifesteal", "lifesteal", ""]]
+const SKIP_PREFIXES := ["F(", "L(", "C(", "fused_", "cursed_", "blessed_"]
+
+
+## dbo_items.json next to the exe: the base item catalog for docs/planner (Import items.json).
+func _export_items_json(exe_dir: String) -> void:
+	var root := get_tree().root
+	var heroes: Array = []
+	var chars = State.p(root.get_node_or_null("CharacterDB"), "_characters", {})
+	if typeof(chars) == TYPE_DICTIONARY:
+		var ids: Array = chars.keys()
+		ids.sort()
+		for id in ids:
+			heroes.append({"id": str(id), "name": str(State.p(chars[id], "display_name", id))})
+	var items: Array = []
+	var db_items = State.p(root.get_node_or_null("EquipmentDB"), "_items", {})
+	if typeof(db_items) == TYPE_DICTIONARY:
+		var ids: Array = db_items.keys()
+		ids.sort()
+		for key in ids:
+			var it = db_items[key]
+			var id := str(State.p(it, "id", key))
+			if not _catalog_item(it, id):
+				continue
+			var gem := State.is_gem(it)
+			var stats := {}
+			for st in EXPORT_STATS:
+				var v = State.p(it, st[1], null)
+				if not (typeof(v) in [TYPE_INT, TYPE_FLOAT]) and st[2] != "":
+					v = State.p(it, st[2], null)
+				if typeof(v) in [TYPE_INT, TYPE_FLOAT] and v != 0:
+					stats[st[0]] = v
+			if gem:
+				var field := str(State.p(it, "gem_field", ""))
+				if field != "":
+					stats["gem_field"] = field
+					stats["gem_amount"] = State.p(it, "gem_amount", 0)
+			items.append({
+				"id": id,
+				"name": str(State.p(it, "display_name", id)),
+				"slot": int(State.p(it, "slot", -1)),
+				"slot_name": "Gem" if gem else State.slot_name(it),
+				"item_type": int(State.p(it, "item_type", 0)),
+				"rarity": int(State.p(it, "rarity", 0)),
+				"cells": State.item_cells(root, it).map(func(c): return [c.x, c.y]),
+				"tags": State.item_tags(it),
+				"class_lock": str(State.p(it, "class_lock", "")),
+				"required_level": int(State.p(it, "required_level", 0)),
+				"stats": stats,
+			})
+	var out := {"schema": 1, "exported_at": Time.get_datetime_string_from_system(), "heroes": heroes, "items": items}
+	var path := exe_dir.path_join("dbo_items.json")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(out, "\t", false))
+		f.close()
+		print("[DBO] wrote %s (%d items)" % [path, items.size()])
+
+
+## Only plain catalog entries: gear or gems, no fused/cursed/blessed/custom variants.
+func _catalog_item(it, id: String) -> bool:
+	if it == null or id == "" or id.contains("#"):
+		return false
+	if not (State.is_gear(it) or State.is_gem(it)):
+		return false
+	for flag in ["custom", "cursed", "blessed", "retired"]:
+		if bool(State.p(it, flag, false)):
+			return false
+	for pre in SKIP_PREFIXES:
+		if id.begins_with(pre):
+			return false
+	return true
 
 
 const SCREEN_WORDS := ["encounter", "loot", "pick", "shrine", "bench", "dismantl", "salvage",

@@ -4,6 +4,7 @@ extends RefCounted
 # Everything here only finds controls and checks that acting is safe; main.gd decides when.
 
 const S = preload("res://dbo/state.gd")
+const Build = preload("res://dbo/build.gd")
 
 ## A pick is taken only if the best option beats the runner-up by this much (absolute and relative).
 const PICK_MIN_LEAD := 3.0
@@ -82,12 +83,38 @@ static func pick_decision(ranked: Array) -> Dictionary:
 	if ranked.size() < 2:
 		return {"reason": "no pick"}
 	var best: Dictionary = ranked[0]
-	var lead: float = best["value"] - ranked[1]["value"]
-	if best["value"] <= 0.5:
+	var v0: float = float(best.get("effective_value", best["value"]))
+	var v1: float = float(ranked[1].get("effective_value", ranked[1]["value"]))
+	if v0 <= 0.5:
 		return {"reason": "no option is an upgrade"}
-	if lead < maxf(PICK_MIN_LEAD, absf(best["value"]) * PICK_MIN_LEAD_SHARE):
-		return {"reason": "scores too close (%+.0f vs %+.0f)" % [best["value"], ranked[1]["value"]]}
+	if v0 - v1 < maxf(PICK_MIN_LEAD, absf(v0) * PICK_MIN_LEAD_SHARE):
+		return {"reason": "scores too close (%+.0f vs %+.0f)" % [v0, v1]}
 	return {"option": best}
+
+
+## Ranked pick options re-sorted with a bonus for items the pasted build wants:
+## core +bias, merge +0.75 bias, other build items +0.5 bias. Adds build_bonus and effective_value.
+static func apply_build_bias(ranked: Array, build: Dictionary, owned: Array, bias: float) -> Array:
+	if not build.get("ok", false) or bias <= 0.0:
+		return ranked
+	var out: Array = []
+	for option in ranked:
+		var bonus := 0.0
+		for it in option["items"]:
+			match Build.match_item(build, it, owned).get("kind", ""):
+				"core":
+					bonus += bias
+				"merge":
+					bonus += bias * 0.75
+				"build":
+					bonus += bias * 0.5
+		var o: Dictionary = option.duplicate()
+		o["build_bonus"] = bonus
+		o["effective_value"] = float(option["value"]) + bonus
+		out.append(o)
+	out.sort_custom(func(a, b): return a["effective_value"] > b["effective_value"] \
+		or (a["effective_value"] == b["effective_value"] and a["i"] < b["i"]))
+	return out
 
 
 ## Right-click the option's first piece, the game's own "put it in your bag" action.

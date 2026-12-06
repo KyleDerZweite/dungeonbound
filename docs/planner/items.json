@@ -1,0 +1,765 @@
+{
+  "schema": 1,
+  "exported_at": "2026-12-06T12:00:00",
+  "heroes": [
+    {
+      "id": "warrior",
+      "name": "Joshua"
+    },
+    {
+      "id": "mage",
+      "name": "Mage"
+    },
+    {
+      "id": "rogue",
+      "name": "Rogue"
+    },
+    {
+      "id": "monk",
+      "name": "Monk"
+    },
+    {
+      "id": "archer",
+      "name": "Archer"
+    },
+    {
+      "id": "alchemist",
+      "name": "Alchemist"
+    },
+    {
+      "id": "paladin",
+      "name": "Paladin"
+    },
+    {
+      "id": "pumpkin",
+      "name": "Pumpkin"
+    },
+    {
+      "id": "king",
+      "name": "King"
+    },
+    {
+      "id": "dark_arts_professor",
+      "name": "Dark Arts Professor"
+    }
+  ],
+  "items": [
+    {
+      "id": "chest_common",
+      "name": "Padded Vest",
+      "slot": 3,
+      "slot_name": "Chest",
+      "item_type": 0,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "hp": 40,
+        "armor": 10
+      }
+    },
+    {
+      "id": "chest_uncommon",
+      "name": "Chainmail",
+      "slot": 3,
+      "slot_name": "Chest",
+      "item_type": 0,
+      "rarity": 1,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 2,
+      "stats": {
+        "hp": 70,
+        "armor": 18
+      }
+    },
+    {
+      "id": "chest_rare",
+      "name": "Scale Armor",
+      "slot": 3,
+      "slot_name": "Chest",
+      "item_type": 0,
+      "rarity": 2,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 3,
+      "stats": {
+        "hp": 110,
+        "armor": 30
+      }
+    },
+    {
+      "id": "chest_legendary",
+      "name": "Titan's Breastplate",
+      "slot": 3,
+      "slot_name": "Chest",
+      "item_type": 0,
+      "rarity": 4,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 6,
+      "stats": {
+        "hp": 234,
+        "armor": 60
+      }
+    },
+    {
+      "id": "helmet_epic",
+      "name": "Warden's Helm",
+      "slot": 2,
+      "slot_name": "Helmet",
+      "item_type": 0,
+      "rarity": 3,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 5,
+      "stats": {
+        "hp": 90,
+        "armor": 25
+      }
+    },
+    {
+      "id": "bloodletter",
+      "name": "Bloodletter",
+      "slot": 0,
+      "slot_name": "Weapon",
+      "item_type": 0,
+      "rarity": 3,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "tags": [
+        "bleed"
+      ],
+      "class_lock": "",
+      "required_level": 4,
+      "stats": {
+        "atk": 22,
+        "lifesteal": 8
+      }
+    },
+    {
+      "id": "vowkeepers_blade",
+      "name": "Vowkeeper's Blade",
+      "slot": 0,
+      "slot_name": "Weapon",
+      "item_type": 0,
+      "rarity": 4,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [
+        "holy"
+      ],
+      "class_lock": "",
+      "required_level": 6,
+      "stats": {
+        "atk": 30,
+        "crit": 10
+      }
+    },
+    {
+      "id": "ashigaru_yari",
+      "name": "Ashigaru Yari",
+      "slot": 0,
+      "slot_name": "Weapon",
+      "item_type": 0,
+      "rarity": 1,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "tags": [
+        "reach"
+      ],
+      "class_lock": "",
+      "required_level": 2,
+      "stats": {
+        "atk": 14,
+        "speed": 4
+      }
+    },
+    {
+      "id": "jacks_ember",
+      "name": "Jack's Ember",
+      "slot": 8,
+      "slot_name": "Trinket",
+      "item_type": 0,
+      "rarity": 3,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "fire"
+      ],
+      "class_lock": "",
+      "required_level": 4,
+      "stats": {
+        "atk": 8
+      }
+    },
+    {
+      "id": "hollow_candle",
+      "name": "Hollow Candle",
+      "slot": 8,
+      "slot_name": "Trinket",
+      "item_type": 0,
+      "rarity": 2,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "tags": [
+        "fire"
+      ],
+      "class_lock": "",
+      "required_level": 3,
+      "stats": {
+        "hp": 30,
+        "dodge": 4
+      }
+    },
+    {
+      "id": "gem_ruby_common",
+      "name": "Ruby Gem",
+      "slot": -1,
+      "slot_name": "Gem",
+      "item_type": 1,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "gem"
+      ],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "gem_field": "atk",
+        "gem_amount": 3
+      }
+    },
+    {
+      "id": "gem_emerald_common",
+      "name": "Emerald Gem",
+      "slot": -1,
+      "slot_name": "Gem",
+      "item_type": 1,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "gem"
+      ],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "gem_field": "hp",
+        "gem_amount": 15
+      }
+    },
+    {
+      "id": "gem_sapphire_common",
+      "name": "Sapphire Gem",
+      "slot": -1,
+      "slot_name": "Gem",
+      "item_type": 1,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "gem"
+      ],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "gem_field": "armor",
+        "gem_amount": 4
+      }
+    },
+    {
+      "id": "gem_topaz_common",
+      "name": "Topaz Gem",
+      "slot": -1,
+      "slot_name": "Gem",
+      "item_type": 1,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "gem"
+      ],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "gem_field": "crit",
+        "gem_amount": 2
+      }
+    },
+    {
+      "id": "gem_moonstone_common",
+      "name": "Moonstone Gem",
+      "slot": -1,
+      "slot_name": "Gem",
+      "item_type": 1,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "gem"
+      ],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "gem_field": "dodge",
+        "gem_amount": 2
+      }
+    },
+    {
+      "id": "starter_buckler",
+      "name": "Buckler",
+      "slot": 1,
+      "slot_name": "Shield",
+      "item_type": 0,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "armor": 12
+      }
+    },
+    {
+      "id": "starter_tower_shield",
+      "name": "Tower Shield",
+      "slot": 1,
+      "slot_name": "Shield",
+      "item_type": 0,
+      "rarity": 2,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 3,
+      "stats": {
+        "armor": 35,
+        "speed": -3
+      }
+    },
+    {
+      "id": "starter_leggings",
+      "name": "Leather Leggings",
+      "slot": 4,
+      "slot_name": "Pants",
+      "item_type": 0,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "hp": 25,
+        "armor": 6
+      }
+    },
+    {
+      "id": "starter_greaves",
+      "name": "Iron Greaves",
+      "slot": 4,
+      "slot_name": "Pants",
+      "item_type": 0,
+      "rarity": 1,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 2,
+      "stats": {
+        "hp": 45,
+        "armor": 14
+      }
+    },
+    {
+      "id": "starter_amulet",
+      "name": "Copper Amulet",
+      "slot": 5,
+      "slot_name": "Necklace",
+      "item_type": 0,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "hp": 20
+      }
+    },
+    {
+      "id": "starter_pendant",
+      "name": "Serpent Pendant",
+      "slot": 5,
+      "slot_name": "Necklace",
+      "item_type": 0,
+      "rarity": 3,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "tags": [
+        "poison"
+      ],
+      "class_lock": "",
+      "required_level": 4,
+      "stats": {
+        "atk": 10,
+        "lifesteal": 5
+      }
+    },
+    {
+      "id": "starter_earring",
+      "name": "Silver Stud",
+      "slot": 6,
+      "slot_name": "Earring",
+      "item_type": 0,
+      "rarity": 1,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "crit": 3
+      }
+    },
+    {
+      "id": "starter_ring",
+      "name": "Iron Band",
+      "slot": 7,
+      "slot_name": "Ring",
+      "item_type": 0,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "atk": 4
+      }
+    },
+    {
+      "id": "starter_signet",
+      "name": "Bloodstone Signet",
+      "slot": 7,
+      "slot_name": "Ring",
+      "item_type": 0,
+      "rarity": 5,
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "tags": [
+        "bleed"
+      ],
+      "class_lock": "",
+      "required_level": 8,
+      "stats": {
+        "atk": 12,
+        "lifesteal": 6
+      }
+    },
+    {
+      "id": "starter_charm",
+      "name": "Lucky Charm",
+      "slot": 8,
+      "slot_name": "Trinket",
+      "item_type": 0,
+      "rarity": 1,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "dodge": 5,
+        "crit": 2
+      }
+    },
+    {
+      "id": "starter_dagger",
+      "name": "Rusty Dagger",
+      "slot": 0,
+      "slot_name": "Weapon",
+      "item_type": 0,
+      "rarity": 0,
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "tags": [],
+      "class_lock": "",
+      "required_level": 1,
+      "stats": {
+        "atk": 6,
+        "speed": 2
+      }
+    }
+  ]
+}

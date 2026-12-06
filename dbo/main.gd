@@ -12,11 +12,14 @@ const InventorySnapshot = preload("res://dbo/autosorter/snapshot.gd")
 const InventorySolver = preload("res://dbo/autosorter/solver.gd")
 const InventoryApply = preload("res://dbo/autosorter/apply.gd")
 const Auto = preload("res://dbo/auto.gd")
+const Build = preload("res://dbo/build.gd")
 
 const SHOW_STATS := false  # parked for now; flip to true to bring the stats block back
 
 const RARITY_COLOR := ["#d8d8d8", "#6fdc6f", "#5fa8ff", "#c07cff", "#ffa040", "#ff5f5f"]
 const RANK_COLOR := [Color("#ffd84a"), Color("#d8e4f0"), Color("#e09a5a")]
+const BUILD_COLOR := {"core": Color("#ffd84a"), "build": Color("#4fe3c1"), "merge": Color("#ffa040")}
+const BUILD_RANK := {"core": 3, "merge": 2, "build": 1}
 const GRADE_COLOR := {"S": "#ffa040", "A": "#c07cff", "B": "#5fa8ff", "C": "#6fdc6f", "D": "#8a8a8a"}
 const GOOD := "#7cfc8a"
 const BAD := "#ff7070"
@@ -39,6 +42,8 @@ const SETTINGS_DEFAULTS := {
 	"char_select": false, "text_size": 1.0, "compact": false, "tab": 0,
 	"scores": false, "score_badges": false, "auto_battle_start": false,
 	"auto_collect": false, "auto_pick": false, "auto_continue": false,
+	# Build code pasted from the online planner (docs/planner); bias = Auto-Pick bonus for core items.
+	"build_code": "", "build_enabled": true, "build_bias": 25.0,
 	# Recommendations ("recs" switches them all off, keeping each one's own setting).
 	# Off by default: they're opinions, players opt in per screen.
 	"recs": true, "shop": false, "afford_only": true, "loot": false, "weakest": false, "hover": false,
@@ -51,6 +56,8 @@ const SCREEN_KEYS := ["gamble", "attune", "mega", "altar", "dismantle", "sanctif
 var settings := {}
 var weights := {}
 var _char := ""
+var _build := {}        # decoded build_code (Build.decode), {} when none
+var _build_raw := ""
 var _dirty := true
 var _poll_t := 0.0
 var _full_t := 0.0
@@ -148,7 +155,9 @@ func _load_settings() -> void:
 		var d = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
 		if typeof(d) == TYPE_DICTIONARY:
 			for k in d:
-				if settings.has(k) and typeof(d[k]) in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]:
+				if not settings.has(k):
+					continue
+				if typeof(d[k]) in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT] or (typeof(d[k]) == TYPE_STRING and typeof(settings[k]) == TYPE_STRING):
 					settings[k] = d[k]
 			# Older file: one "battle" switch covered prediction + sudden death.
 			if d.has("battle"):
@@ -169,6 +178,14 @@ func _save_settings() -> void:
 
 
 func _on_setting(key: String, value) -> void:
+	if key == "build_code" and str(value) != "":
+		var res := Build.decode(str(value))
+		if not res["ok"]:
+			# Keep the last good code; only report the bad one.
+			settings_ui.set_build_status("Invalid code: " + res["error"], Color(BAD), str(settings["build_code"]) != "")
+			return
+	if key in ["build_code", "build_enabled", "build_bias"]:
+		_auto_pick_cache = {}
 	settings[key] = value
 	_save_settings()
 	_apply_settings()
@@ -182,6 +199,11 @@ func _apply_settings() -> void:
 	ui.scaling_enabled = bool(settings["scaling"])
 	ui.set_font_scale(float(settings["text_size"]))
 	ui.place()
+	if str(settings["build_code"]) != _build_raw:
+		_build_raw = str(settings["build_code"])
+		_build = Build.decode(_build_raw) if _build_raw != "" else {}
+		_auto_pick_cache = {}
+	_build_status()
 	# F9 dumper: only while its debug setting is on.
 	if bool(settings["debug_dump"]) and (_probe == null or not is_instance_valid(_probe)):
 		_probe = load("res://dbo/probe.gd").new()
@@ -190,6 +212,20 @@ func _apply_settings() -> void:
 	elif not bool(settings["debug_dump"]) and _probe != null and is_instance_valid(_probe):
 		_probe.queue_free()
 		_probe = null
+
+
+func _build_status() -> void:
+	if _build.is_empty():
+		settings_ui.set_build_status("No build loaded", Color(DIM), false)
+	elif _build["ok"]:
+		var mismatch := str(_build["c"]) != "" and _char != "" and str(_build["c"]) != _char
+		settings_ui.set_build_status(Build.summary(_build, _char), Color(GOLD) if mismatch else Color(GOOD), true)
+	else:
+		settings_ui.set_build_status("Invalid code: " + _build["error"], Color(BAD), true)
+
+
+func _build_on() -> bool:
+	return _on("build_enabled") and _build.get("ok", false)
 
 
 func _on(key: String) -> bool:
@@ -481,6 +517,7 @@ func _refresh() -> void:
 	if snap["char_id"] != _char:
 		_char = snap["char_id"]
 		weights = Score.load_weights(_char)
+		_build_status()  # the "char mismatch" hint depends on the hero
 	_in_run = bool(snap["in_run"])
 	if snap["in_run"] and snap["run_seed"] != _debug_seed and _on("debug_file"):
 		_debug_seed = snap["run_seed"]
@@ -681,6 +718,9 @@ func _refresh() -> void:
 	var hover_marks: Array = []
 	if S.is_gem(snap["hovered"]) and _rec("gems"):
 		_gem_board_marks(hover_marks, equipped, snap["hovered"], ctx)
+	# Build badges come after the shop rank marks: marks[0..shop_rows.size()-1] stay linked to the rows.
+	if _build_on():
+		marks.append_array(_build_badges(root, snap, loot, picks, snap["equipped"] + inv_items(root, equipped)))
 	if _on("score_badges"):
 		var badges := _score_badges(root, snap, equipped, ctx, inv_items(root, equipped))
 		marks.append_array(badges)
@@ -1420,7 +1460,12 @@ func _auto_pick_action(root: Node, picks: Array) -> Dictionary:
 		if not snap["ok"] or not snap["in_run"]:
 			return {}
 		var ctx := _score_ctx(root, snap)
-		var decision := Auto.pick_decision(_pick_ranking(picks, _equipped_scores(snap, ctx), ctx))
+		var equipped := _equipped_scores(snap, ctx)
+		var ranked := _pick_ranking(picks, equipped, ctx)
+		if _build_on():
+			ranked = Auto.apply_build_bias(ranked, _build, snap["equipped"] + inv_items(root, equipped),
+				float(settings.get("build_bias", 25.0)))
+		var decision := Auto.pick_decision(ranked)
 		_auto_pick_cache = {"sig": sig, "decision": decision}
 	var decision: Dictionary = _auto_pick_cache["decision"]
 	if not decision.has("option"):
@@ -1761,6 +1806,37 @@ func _weakest(t: Array, equipped: Array, snap: Dictionary) -> void:
 		var line := "%s %s  [color=%s]score %.0f%s[/color] %s" % [
 			"▼" if i == 0 else " ", _name(e["item"]), DIM, e["score"], _keep_text(e), "" if _compact() else _split(e)]
 		t.append(line if i == 0 else "[color=%s]%s[/color]" % [DIM, line])
+
+
+## CORE / BUILD / MERGE badges in the top-right corner of shop cards, pick options and drops
+## that the pasted build wants. Inside the card, clear of rank badges (above) and score badges (bottom-left).
+func _build_badges(root: Node, snap: Dictionary, loot: bool, picks: Array, owned: Array) -> Array:
+	var out: Array = []
+	var put := func(c, m: Dictionary) -> void:
+		var txt := Build.badge(m)
+		if txt == "" or c == null or not (c is Control) or not is_instance_valid(c) or not c.is_visible_in_tree():
+			return
+		var r: Rect2 = c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
+		out.append({"pos": Vector2(r.end.x - 8.0, r.position.y + 6.0 + 22.0 * float(settings["text_size"])),
+			"text": txt, "color": BUILD_COLOR[m["kind"]], "card": null, "right": true})
+	for e in snap["shop"]:
+		put.call(e.get("card"), Build.match_item(_build, e.get("item"), owned))
+	if loot:
+		if picks.is_empty():
+			picks = S.pick_options(root)
+		for o in picks:
+			var best := {}
+			for it in o["items"]:
+				var m := Build.match_item(_build, it, owned)
+				if BUILD_RANK.get(m.get("kind", ""), 0) > BUILD_RANK.get(best.get("kind", ""), 0):
+					best = m
+			put.call(o["panel"], best)
+		if not _drops.is_empty():
+			var ctrls := S.item_controls(root, _drops)
+			for it in _drops:
+				if ctrls.has(it):
+					put.call(ctrls[it], Build.match_item(_build, it, owned))
+	return out
 
 
 ## "(stats 10 · effects B 22)"

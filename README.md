@@ -6,10 +6,11 @@ and, in Solo-PvE and Co-op, can apply them in one click.
 
 ## Quick start
 
-1. Install Dungeonbound through Steam, then clone this repository.
+1. Install Dungeonbound through Steam, then clone this repository with the
+   [GitHub CLI](https://cli.github.com/).
 
    ```sh
-   git clone https://github.com/KyleDerZweite/dungeonbound.git
+   gh repo clone KyleDerZweite/dungeonbound
    cd dungeonbound
    ```
 
@@ -36,6 +37,24 @@ or when the scores are close. Auto-Continue presses CONTINUE only when no drops,
 pick, shop or altar are left. They also run in Co-op
 whenever the button they press is visible and enabled.
 
+## Build Planner
+
+1. Open the planner at `docs/planner/index.html` in your browser, pick a hero,
+   place items on the 8×8 grid and mark each one **core** or **flex**. Click
+   **Copy Build Code** to copy a `DB1:...` code (a share link works too).
+2. In the game, open **dbo → General** and click **Paste Build Code**. The
+   status line shows the build name, hero and item counts, or why the code was
+   rejected. **Clear** removes the build, and **Build highlighting** turns it
+   off without forgetting it.
+3. Shop cards, "Pick one" options and loot drops in the build get a badge in
+   their top-right corner: `CORE` (gold) for core items, `BUILD` (teal) for
+   flex items, and `MERGE` (amber) when you own the item below its target
+   level. Smart Auto-Pick adds a bonus to options with build items, so it
+   prefers them when the scores are otherwise close.
+4. To give the planner your game's full item list, enable **F9 state dumps**
+   under **dbo → Debug** and press F9. This writes `dbo_items.json` next to the
+   game executable; load it in the planner with **Import items.json**.
+
 ## Hotkeys
 
 | Key | Action |
@@ -43,7 +62,7 @@ whenever the button they press is visible and enabled.
 | F5 | Reload overlay scripts. |
 | F6 | Show the optimized inventory preview. Press again to clear it. |
 | Shift+F6 | Apply the shown preview, same as its **Apply** button. Solo-PvE and Co-op. Not in combat or during a drag. If any step fails, the previous layout is restored. |
-| F9 | Write a debug dump next to the game executable when F9 state dumps are enabled. |
+| F9 | Write a debug dump and `dbo_items.json` next to the game executable when F9 state dumps are enabled. |
 
 ## Uninstall
 
