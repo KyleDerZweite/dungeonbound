@@ -6,6 +6,8 @@ extends Node
 #   Shift+F8  move to the next screen corner
 
 const S = preload("res://dbo/state.gd")
+const I18n = preload("res://dbo/i18n.gd")
+const Stats = preload("res://dbo/stats.gd")
 const Score = preload("res://dbo/score.gd")
 const Ui = preload("res://dbo/ui.gd")
 const InventorySnapshot = preload("res://dbo/autosorter/snapshot.gd")
@@ -40,6 +42,7 @@ const SETTINGS_DEFAULTS := {
 	# General (new players: overlay on with predictions and odds only)
 	"shown": true, "corner": 0, "predict": true, "sudden": true, "scaling": false, "wheel": true, "gamble": true,
 	"char_select": false, "text_size": 1.0, "compact": false, "tab": 0,
+	"lang": "auto", "adv_tooltip": true,
 	"scores": false, "score_badges": false, "auto_battle_start": false,
 	"auto_collect": false, "auto_pick": false, "auto_continue": false,
 	# Build code pasted from the online planner (docs/planner); bias = Auto-Pick bonus for core items.
@@ -127,6 +130,10 @@ var _last_real := 0.0
 var _game_t := 0.0
 var _sweep_last_f := -1.0
 var _sweep_last_t := 0.0
+var _trigger_stats := Stats.new()
+var _equipped_cache: Array = []
+var _lang_mode := ""
+var _settings_was_open := false
 var _sweep_rate := 0.0  # fraction per second (EMA)
 
 
@@ -134,12 +141,15 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	await get_tree().process_frame
 	_load_settings()
+	_lang_mode = str(settings.get("lang", "auto"))
+	I18n.set_mode(_lang_mode, get_tree().root)
 	ui = Ui.new()
 	add_child(ui)
 	ui.apply_pressed = apply_sort
 	settings_ui = Ui.SettingsLayer.new()
 	add_child(settings_ui)
 	settings_ui.changed = _on_setting
+	settings_ui.reset_stats_pressed = _on_reset_stats
 	settings_ui.sync(settings)
 	_apply_settings()
 	if shown:
@@ -193,6 +203,11 @@ func _on_setting(key: String, value) -> void:
 
 
 func _apply_settings() -> void:
+	var new_lang := str(settings.get("lang", "auto"))
+	if new_lang != _lang_mode:
+		_lang_mode = new_lang
+		I18n.set_mode(_lang_mode, get_tree().root)
+		settings_ui.sync(settings)
 	shown = bool(settings["shown"])
 	ui.visible = shown
 	ui.corner = int(settings["corner"]) % Ui.CORNERS.size()
@@ -261,6 +276,10 @@ func _connect_bus() -> void:
 			bus.connect(n, _on_battle)
 		elif n == "equip_sweep_moved" and argc == 1:
 			bus.connect(n, _on_sweep)
+		elif n == "equip_piece_triggered" and argc == 1:
+			bus.connect(n, _on_piece_triggered)
+		elif n == "locale_changed" and argc == 1:
+			bus.connect(n, _on_locale_changed)
 
 
 func _mark_dirty() -> void:
@@ -268,6 +287,7 @@ func _mark_dirty() -> void:
 
 
 func _on_equipment_changed() -> void:
+	_equipped_cache.clear()
 	_mark_dirty()
 	_reset_auto_battle()
 
@@ -280,9 +300,32 @@ func _on_loot(item) -> void:
 
 
 func _on_battle() -> void:
+	_trigger_stats.on_battle_started()
 	_reset_auto_battle()
 	_drops.clear()
 	_sweep_last_f = -1.0
+	_dirty = true
+
+
+func _on_piece_triggered(placement) -> void:
+	if typeof(placement) != TYPE_DICTIONARY:
+		return
+	if _equipped_cache.is_empty():
+		var snap := S.snapshot(get_tree().root)
+		_equipped_cache = snap["equipped"]
+	if _trigger_stats.on_piece_triggered(placement, _equipped_cache):
+		_dirty = true
+
+
+func _on_locale_changed(_code) -> void:
+	if str(settings.get("lang", "auto")) == "auto":
+		I18n.set_mode("auto", get_tree().root)
+		settings_ui.sync(settings)
+		_dirty = true
+
+
+func _on_reset_stats() -> void:
+	_trigger_stats.reset_run()
 	_dirty = true
 
 
@@ -343,6 +386,11 @@ func _process(delta: float) -> void:
 	if _modal is CanvasItem and _modal.is_visible_in_tree():
 		paused = true
 	settings_ui.tick(paused, _in_run)
+	var s_open: bool = settings_ui.is_open()
+	if s_open != _settings_was_open:
+		_settings_was_open = s_open
+		if s_open:
+			_dirty = true
 	# Ctrl held: hide the overlay for a moment (e.g. when it covers a game tooltip).
 	var ctrl := Input.is_physical_key_pressed(KEY_CTRL)
 	var want := shown and not paused and not ctrl
@@ -353,6 +401,12 @@ func _process(delta: float) -> void:
 	_tick_auto_battle(real)
 	_tick_automation(real)
 	if not shown or paused:
+		if settings_ui.is_advanced_open():
+			_poll_t += real
+			if _dirty or _poll_t >= FULL_REFRESH:
+				_dirty = false
+				_poll_t = 0.0
+				_refresh_advanced_tab()
 		return
 
 	_poll_t += real
@@ -519,6 +573,8 @@ func _refresh() -> void:
 		weights = Score.load_weights(_char)
 		_build_status()  # the "char mismatch" hint depends on the hero
 	_in_run = bool(snap["in_run"])
+	_trigger_stats.sync_run(_in_run, int(snap["run_seed"]))
+	_equipped_cache = snap["equipped"]
 	if snap["in_run"] and snap["run_seed"] != _debug_seed and _on("debug_file"):
 		_debug_seed = snap["run_seed"]
 		_write_debug(root, snap)
@@ -527,6 +583,7 @@ func _refresh() -> void:
 	_on_char_select = not cs_marks.is_empty()
 	if _on_char_select:
 		ui.render("", "", [], "", "")
+		ui.render_adv_tooltip("", null)
 		ui.render_stats("", [], Rect2())
 		ui.set_main_visible(false)
 		ui.set_marks(cs_marks)
@@ -535,13 +592,17 @@ func _refresh() -> void:
 	var help := "[b][color=%s]DUNGEONBOUND OVERLAY[/color][/b]  [color=%s]F8 hide · Shift+F8 move[/color]" % [GOLD, DIM]
 	if not snap["ok"]:
 		ui.render(help, "[color=%s]Game data not found: %s[/color]" % [BAD, ", ".join(PackedStringArray(snap["notes"]))], [], "", "")
+		ui.render_adv_tooltip("", null)
 		ui.set_marks([])
 		return
 	if not snap["in_run"]:
 		ui.render(help, "[color=%s]Start a run to see recommendations.[/color]" % DIM, [], "", "")
+		ui.render_adv_tooltip("", null)
 		ui.render_stats("", [], Rect2())
 		ui.set_marks([])
 		ui.set_main_visible(false)
+		if settings_ui.is_open():
+			settings_ui.render_advanced_table([])
 		return
 
 	var ctx := _score_ctx(root, snap)
@@ -744,6 +805,12 @@ func _refresh() -> void:
 
 	ui.render(help, "\n".join(PackedStringArray(body)), shop_rows, "\n".join(PackedStringArray(tail)),
 		_hover_text(snap, equipped, ctx, total) if _rec("hover") else (_score_text(snap, equipped, ctx) if _on("scores") else ""))
+	if _on("adv_tooltip") and snap["hovered"] != null and S.is_gear(snap["hovered"]):
+		ui.render_adv_tooltip(_adv_tooltip_text(root, snap, equipped, ctx), S.hovered_control(root), S.item_compare_rect(root))
+	else:
+		ui.render_adv_tooltip("", null)
+	if settings_ui.is_advanced_open():
+		settings_ui.render_advanced_table(_advanced_table_rows(root, snap, equipped))
 	_scaling_panel(root, snap, loot, picks, equipped, ctx)
 	_stats_list(root, snap)
 
@@ -1861,6 +1928,140 @@ func _score_text(snap: Dictionary, equipped: Array, ctx: Dictionary) -> String:
 		return ""
 	var t := "[b]%s[/b]  ·  score %.0f %s" % [_name(it), a["score"], _split(a)]
 	return t
+
+
+func _adv_tooltip_text(root: Node, snap: Dictionary, equipped: Array, ctx: Dictionary) -> String:
+	var it = snap["hovered"]
+	if it == null or not S.is_gear(it):
+		return ""
+	var lines: Array = []
+	var header := "[b]%s[/b]" % _name(it)
+	if _build_on():
+		var owned: Array = snap["equipped"] + inv_items(root, equipped)
+		var bm := Build.match_item(_build, it, owned)
+		var badge := Build.badge(bm)
+		if badge != "":
+			var bcol: String = BUILD_COLOR.get(bm.get("kind", ""), Color(GOLD)).to_html(false)
+			header += "  [b][color=#%s][lb]%s][/color][/b]" % [bcol, _esc(badge)]
+	lines.append(header)
+
+	var counts := _trigger_stats.counts_for(it)
+	var info := _trigger_stats.analyze_triggers(it, root, snap["equipped"], _resolver, _char)
+	var cap: int = int(info["cap"])
+	if info["has_triggers"] or int(counts["total"]) > 0:
+		var last_str := "%d / %d" % [counts["last"], cap] if cap > 0 else "%d" % counts["last"]
+		var stat_line := "[color=%s]%s[/color] [b]%s[/b]  ·  [color=%s]%s[/color] [b]%d[/b]" % [
+			DIM, I18n.t("tip_last_fight"), last_str, DIM, I18n.t("tip_run_total"), counts["total"]]
+		if str(info["self_label"]) != "":
+			stat_line += "  [color=%s](%s)[/color]" % [DIM, _esc(str(info["self_label"]))]
+		lines.append(stat_line)
+	elif cap > 0:
+		lines.append("[color=%s]%s[/color]" % [DIM, I18n.t("tip_cap", [cap])])
+
+	var sources: Array = info["sources"]
+	if not sources.is_empty():
+		lines.append("[color=%s]%s[/color]" % [GOLD, I18n.t("tip_triggered_by")])
+		for src in sources.slice(0, 6):
+			lines.append("  • %s [color=%s](%s)[/color]" % [_esc(str(src["name"])), DIM, _esc(str(src["reason"]))])
+		if sources.size() > 6:
+			lines.append("  [color=%s]%s[/color]" % [DIM, I18n.t("tip_more", [sources.size() - 6])])
+	elif bool(info.get("unresolved", false)):
+		lines.append("[color=%s]%s[/color]" % [DIM, I18n.t("tip_triggers_unknown")])
+	elif str(S.p(it, "react_to", "")).strip_edges() != "":
+		lines.append("[color=%s]%s[/color]" % [DIM, I18n.t("tip_no_triggers")])
+
+	var an := Score.analyze(it, ctx, weights)
+	var cells := maxi(1, S.item_cells(root, it).size())
+	var per_cell: float = float(an["score"]) / float(cells)
+	var score_line := "[color=%s]%s[/color] [b]%.0f[/b]  ·  [color=%s]%s[/color] [b]%.1f[/b]" % [
+		DIM, I18n.t("tip_score"), an["score"], DIM, I18n.t("tip_per_cell"), per_cell]
+	var parts: Array = []
+	var sv: float = float(an.get("stat_score", 0.0))
+	if absf(sv) >= 0.05:
+		parts.append("%s %s" % [I18n.t("tip_stats"), ("%.0f" % sv) if absf(sv) >= 0.5 else ("%.1f" % sv)])
+	var fxv: float = float(an["fx"]["value"])
+	if absf(fxv) >= 0.05:
+		parts.append("%s %s %s%s" % [I18n.t("tip_fx"), _grade(fxv), ("%.0f" % fxv) if absf(fxv) >= 0.5 else ("%.1f" % fxv), "~" if an["fx"]["rough"] else ""])
+	var pv: float = float(an.get("pos", {}).get("value", 0.0))
+	if absf(pv) >= 0.05:
+		parts.append("%s %s" % [I18n.t("tip_pos"), ("%.0f" % pv) if absf(pv) >= 0.5 else ("%.1f" % pv)])
+	var scv: float = float(an.get("scale", {}).get("value", 0.0))
+	if absf(scv) >= 0.05:
+		parts.append("%s %s" % [I18n.t("tip_scale"), ("%.0f" % scv) if absf(scv) >= 0.5 else ("%.1f" % scv)])
+	if not parts.is_empty():
+		score_line += "\n[color=%s](%s)[/color]" % [DIM, " · ".join(PackedStringArray(parts))]
+	lines.append(score_line)
+	return "\n".join(PackedStringArray(lines))
+
+
+func _refresh_advanced_tab() -> void:
+	var root := get_tree().root
+	var snap := S.snapshot(root)
+	_in_run = bool(snap["in_run"])
+	_equipped_cache = snap["equipped"]
+	_trigger_stats.sync_run(_in_run, int(snap["run_seed"]))
+	if not _in_run:
+		settings_ui.render_advanced_table([])
+		return
+	var ctx := _score_ctx(root, snap)
+	var equipped: Array = []
+	for it in snap["equipped"]:
+		var a := Score.analyze(it, ctx, weights)
+		equipped.append({"item": it, "score": a["score"]})
+	settings_ui.render_advanced_table(_advanced_table_rows(root, snap, equipped))
+
+
+func _advanced_table_rows(root: Node, snap: Dictionary, equipped: Array) -> Array:
+	var entries: Array = []
+	for e in equipped:
+		var it = e["item"]
+		var counts := _trigger_stats.counts_for(it)
+		var info := _trigger_stats.analyze_triggers(it, root, snap["equipped"], _resolver, _char)
+		entries.append({
+			"item": it,
+			"last": int(counts["last"]),
+			"total": int(counts["total"]),
+			"cap": int(info["cap"]),
+			"score": float(e["score"]),
+			"info": info,
+		})
+	entries.sort_custom(func(a, b):
+		if a["last"] != b["last"]:
+			return a["last"] > b["last"]
+		if a["total"] != b["total"]:
+			return a["total"] > b["total"]
+		return a["score"] > b["score"]
+	)
+	var out: Array = []
+	for row in entries:
+		var it = row["item"]
+		var r := int(S.p(it, "rarity", 0))
+		var col: String = RARITY_COLOR[clampi(r, 0, RARITY_COLOR.size() - 1)]
+		var cap: int = row["cap"]
+		var last_s := "%d / %d" % [row["last"], cap] if cap > 0 else "%d" % row["last"]
+		var sources: Array = row["info"]["sources"]
+		var detail := ""
+		if not sources.is_empty():
+			var names := PackedStringArray()
+			for src in sources.slice(0, 3):
+				names.append(str(src["name"]))
+			detail = ", ".join(names)
+			if sources.size() > 3:
+				detail += " (%s)" % I18n.t("tip_more", [sources.size() - 3])
+		elif str(row["info"]["self_label"]) != "":
+			detail = str(row["info"]["self_label"])
+		elif cap > 0:
+			detail = I18n.t("tip_cap", [cap])
+		else:
+			detail = I18n.t("adv_none")
+		out.append({
+			"name": str(S.p(it, "display_name", "?")),
+			"color": col,
+			"last": last_s,
+			"total": "%d" % row["total"],
+			"detail": detail,
+		})
+	return out
 
 
 ## "Score badges" setting: a small score in the corner of every item card on screen

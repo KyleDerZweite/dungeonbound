@@ -231,6 +231,25 @@ static func hovered_item(root: Node):
 	return it if is_item(it) else null
 
 
+static func hovered_control(root: Node) -> Control:
+	var h = p(root.get_node_or_null("ItemCompare"), "_hovered")
+	if h is Control and is_instance_valid(h) and h.is_visible_in_tree():
+		return h
+	return null
+
+
+static func item_compare_rect(root: Node) -> Rect2:
+	var ic := root.get_node_or_null("ItemCompare")
+	if ic == null or not bool(call0(ic, "is_open")):
+		return Rect2()
+	var pnl = call0(ic, "panel")
+	if pnl == null:
+		pnl = p(ic, "_panel")
+	if pnl is Control and is_instance_valid(pnl) and pnl.is_visible_in_tree():
+		return pnl.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, pnl.size)
+	return Rect2()
+
+
 ## Unsold gear in the open shop: [{item, price, card}]. `card` is the shop's Control.
 static func shop_items(root: Node) -> Array:
 	var out: Array = []
