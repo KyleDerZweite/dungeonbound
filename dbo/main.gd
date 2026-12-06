@@ -287,6 +287,7 @@ func _mark_dirty() -> void:
 
 
 func _on_equipment_changed() -> void:
+	_equipped_cache.clear()
 	_mark_dirty()
 	_reset_auto_battle()
 
@@ -1976,16 +1977,16 @@ func _adv_tooltip_text(root: Node, snap: Dictionary, equipped: Array, ctx: Dicti
 		DIM, I18n.t("tip_score"), an["score"], DIM, I18n.t("tip_per_cell"), per_cell]
 	var parts: Array = []
 	var sv: float = float(an.get("stat_score", 0.0))
-	if absf(sv) > 0.001:
+	if absf(sv) >= 0.05:
 		parts.append("%s %s" % [I18n.t("tip_stats"), ("%.0f" % sv) if absf(sv) >= 0.5 else ("%.1f" % sv)])
 	var fxv: float = float(an["fx"]["value"])
-	if absf(fxv) > 0.001:
+	if absf(fxv) >= 0.05:
 		parts.append("%s %s %s%s" % [I18n.t("tip_fx"), _grade(fxv), ("%.0f" % fxv) if absf(fxv) >= 0.5 else ("%.1f" % fxv), "~" if an["fx"]["rough"] else ""])
 	var pv: float = float(an.get("pos", {}).get("value", 0.0))
-	if absf(pv) > 0.001:
+	if absf(pv) >= 0.05:
 		parts.append("%s %s" % [I18n.t("tip_pos"), ("%.0f" % pv) if absf(pv) >= 0.5 else ("%.1f" % pv)])
 	var scv: float = float(an.get("scale", {}).get("value", 0.0))
-	if absf(scv) > 0.001:
+	if absf(scv) >= 0.05:
 		parts.append("%s %s" % [I18n.t("tip_scale"), ("%.0f" % scv) if absf(scv) >= 0.5 else ("%.1f" % scv)])
 	if not parts.is_empty():
 		score_line += "\n[color=%s](%s)[/color]" % [DIM, " · ".join(PackedStringArray(parts))]
