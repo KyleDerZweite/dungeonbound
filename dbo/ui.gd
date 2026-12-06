@@ -66,6 +66,8 @@ class Marks extends Control:
 			var label: String = m["text"]
 			var ts := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 			var bp := r.position + Vector2(-4, -ts.y - 10)
+			if m.get("badge_at_bottom", false):
+				bp = Vector2(r.get_center().x - ts.x / 2.0 - 4.0, r.end.y - ts.y / 2.0)
 			draw_rect(Rect2(bp, ts + Vector2(8, 4)), Color(0.04, 0.04, 0.07, 0.9 * col.a))
 			draw_string(font, bp + Vector2(4, font.get_ascent(fs) + 2), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 			if i == active:
@@ -781,6 +783,7 @@ class SettingsLayer extends CanvasLayer:
 	const RECS := [
 		["recs", "All recommendations"],
 		["-", ""],
+		["rec_path", ""],
 		["shop", "Shop best buys"],
 		["afford_only", "only items I can afford", 1],
 		["loot", "Loot"],
@@ -1067,6 +1070,7 @@ class SettingsLayer extends CanvasLayer:
 			_adv_lang_btn.text = lang_txt
 		for i in mini(_tab_btns.size(), _tab_keys.size()):
 			_tab_btns[i].text = I18n.t(_tab_keys[i])
+		_checks["rec_path"].text = I18n.t("rec_path")
 		var adv_txt := I18n.t("adv_tooltip")
 		if _checks.has("adv_tooltip"):
 			_checks["adv_tooltip"].text = adv_txt

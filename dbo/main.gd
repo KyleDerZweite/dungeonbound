@@ -15,6 +15,7 @@ const InventorySolver = preload("res://dbo/autosorter/solver.gd")
 const InventoryApply = preload("res://dbo/autosorter/apply.gd")
 const Auto = preload("res://dbo/auto.gd")
 const Build = preload("res://dbo/build.gd")
+const PathAdvisor = preload("res://dbo/path.gd")
 const Probe = preload("res://dbo/probe.gd")
 
 const SHOW_STATS := false  # parked for now; flip to true to bring the stats block back
@@ -49,8 +50,9 @@ const SETTINGS_DEFAULTS := {
 	# Build code pasted from the online planner (docs/planner); bias = Auto-Pick bonus for core items.
 	"build_code": "", "build_enabled": true, "build_bias": 25.0,
 	# Recommendations ("recs" switches them all off, keeping each one's own setting).
-	# Off by default: they're opinions, players opt in per screen.
+	# Individual recommendations are opt-in except for the path advisor.
 	"recs": true, "shop": false, "afford_only": true, "loot": false, "weakest": false, "hover": false,
+	"rec_path": true,
 	"gems": false, "fusion": false, "attune": false, "mega": false, "altar": false, "dismantle": false,
 	"sanctify": false, "curse": false, "rune": false,
 	# Debug
@@ -96,6 +98,7 @@ var _auto_note := ""        # last pause reason, printed once
 var _fatigue_at := -1.0
 var _fatigue_learned := -1.0  # when sudden death started last time, if the engine can't tell us
 var _prefight := 0.0       # my power / foes power, computed when a fight starts
+var _prefight_player
 var _pending_key := 0      # 0 = no pending estimate yet
 var _pending_t := 0.0
 const SMOOTH := 0.08       # how quickly the live estimate follows new damage (per update, ~6/s)
@@ -132,6 +135,7 @@ var _game_t := 0.0
 var _sweep_last_f := -1.0
 var _sweep_last_t := 0.0
 var _trigger_stats := Stats.new()
+var _path_advisor := PathAdvisor.new()
 var _equipped_cache: Array = []
 var _lang_mode := ""
 var _settings_was_open := false
@@ -617,6 +621,12 @@ func _refresh() -> void:
 		e["keep"] = staying(e)
 
 	var body: Array = []
+	var path_advice := {}
+	if _rec("rec_path"):
+		var ratio := _prefight if _prefight_player == snap["player"] else 0.0
+		path_advice = _path_advisor.advise(root, snap, _gold(root), ratio)
+		if not path_advice.is_empty():
+			body.append(path_advice["summary"])
 	if SHOW_STATS:
 		_stats(body, snap, snap["player"])
 	if _rec("weakest"):
@@ -788,7 +798,10 @@ func _refresh() -> void:
 		var badges := _score_badges(root, snap, equipped, ctx, inv_items(root, equipped))
 		marks.append_array(badges)
 		hover_marks.append_array(badges)
-	ui.set_marks(hover_marks if snap["hovered"] != null else marks)
+	var visible_marks := hover_marks if snap["hovered"] != null else marks
+	if not path_advice.is_empty():
+		visible_marks.append_array(path_advice["marks"])
+	ui.set_marks(visible_marks)
 	ui.set_tag_links(_tag_links(root, snap["hovered"], equipped) if _rec("hover") else [])
 
 	var tail: Array = []
@@ -798,7 +811,7 @@ func _refresh() -> void:
 		for i in mini(4, drops.size()):
 			tail.append(_row(drops[i], -1))
 
-	var screen_open: bool = not snap["shop"].is_empty() or loot
+	var screen_open: bool = not snap["shop"].is_empty() or loot or not path_advice.is_empty()
 	var has_recs: bool = not body.is_empty() or not ranked.is_empty() or not picks.is_empty() or not drops.is_empty()
 	ui.set_main_visible(screen_open and has_recs)
 	if not _compact() and (not ranked.is_empty() or not drops.is_empty()):
@@ -1590,6 +1603,7 @@ func _battle_tick() -> void:
 			_pending_t = _game_t
 			_pending_key = 1
 			_prefight = _prefight_ratio(b)
+			_prefight_player = b["player"]
 		ui.render_battle(_prefight_text().replace("pre-fight: ", "") if _on("predict") else "")
 		return
 	if not b["fighting"]:
@@ -1602,6 +1616,7 @@ func _battle_tick() -> void:
 		_samples.clear()
 		_fatigue_at = S.fatigue_start(_resolver)
 		_prefight = _prefight_ratio(b)
+		_prefight_player = b["player"]
 		_foe_rate_s = -1.0
 		_my_rate_s = -1.0
 		_verdict_shown = -99

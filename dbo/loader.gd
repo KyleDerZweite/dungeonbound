@@ -10,7 +10,7 @@ extends Node
 const FILES := [
 	"i18n.gd", "state.gd", "stats.gd", "build.gd", "score.gd", "auto.gd",
 	"autosorter/snapshot.gd", "autosorter/solver.gd", "autosorter/apply.gd",
-	"ui.gd", "probe.gd", "main.gd",
+	"ui.gd", "path.gd", "probe.gd", "main.gd",
 ]
 const CHECK_EVERY := 1.0
 

@@ -5,6 +5,7 @@ extends Node
 #   - F9 also lists the active inventory object's methods/signals and what the "TRANSFER ALL TO INVENTORY" button calls
 
 const State = preload("res://dbo/state.gd")
+const PathAdvisor = preload("res://dbo/path.gd")
 const MAX_DEPTH := 3      # how deep to follow objects/arrays/dicts
 const MAX_ITEMS := 5      # sample size for arrays/dicts
 const MAX_LINE := 400     # truncate long lines
@@ -48,7 +49,7 @@ func _dump(tag: String) -> void:
 		_w("==================== %s ====================" % n.name)
 		_dump_api(n)
 		_w("-- values --")
-		_dump_vars(n, 1, "  ")
+		_dump_vars(n, 1, "  ", "round" if n.name == &"Roguelite" else "")
 
 	# Whatever screen is open: visible nodes whose script looks like a screen/battle.
 	if tag != "menu":
@@ -63,6 +64,7 @@ func _dump(tag: String) -> void:
 			_dump_vars(n, 1, "  ")
 
 	if tag != "menu":
+		_dump_map_props()
 		_dump_inventory_api()
 		_dump_transfer_all_button()
 
@@ -310,14 +312,26 @@ func _args(args: Array) -> String:
 
 # ---------- values ----------
 
-func _dump_vars(obj: Object, depth: int, indent: String) -> void:
+func _dump_map_props() -> void:
+	for crawl in get_tree().root.find_children("Crawl2", "Control", true, false):
+		var map_prop: Node = crawl.get_node_or_null(PathAdvisor.MAP_PATH)
+		if map_prop == null:
+			continue
+		_w("")
+		_w("==================== MapProp ====================")
+		_w("path: %s" % map_prop.get_path())
+		_dump_vars(map_prop, 1, "  ")
+
+
+func _dump_vars(obj: Object, depth: int, indent: String, full_dict_property := "") -> void:
 	for p in obj.get_property_list():
 		if not (p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE):
 			continue
-		_val(indent + String(p.name), obj.get(p.name), depth, indent)
+		var key := String(p.name)
+		_val(indent + key, obj.get(p.name), depth, indent, key == full_dict_property)
 
 
-func _val(label: String, v, depth: int, indent: String) -> void:
+func _val(label: String, v, depth: int, indent: String, full_dict := false) -> void:
 	var t := typeof(v)
 	if t == TYPE_OBJECT:
 		if not is_instance_valid(v):
@@ -340,7 +354,7 @@ func _val(label: String, v, depth: int, indent: String) -> void:
 		_w("%s = Dictionary[size %d]" % [label, v.size()])
 		if depth < MAX_DEPTH:
 			var keys: Array = v.keys()
-			for i in mini(keys.size(), MAX_ITEMS):
+			for i in (keys.size() if full_dict else mini(keys.size(), MAX_ITEMS)):
 				_val("%s  [%s]" % [indent, str(keys[i])], v[keys[i]], depth + 1, indent + "  ")
 	else:
 		_w("%s = %s  (%s)" % [label, str(v), type_string(t)])
