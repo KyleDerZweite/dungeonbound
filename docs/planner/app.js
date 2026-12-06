@@ -88,6 +88,8 @@ if (typeof document !== "undefined") (function app() {
 
   let catalog = { heroes: [], items: [] };
   let byId = new Map();
+  const localSprites = new Map();
+  const missingSprites = new Set();
   let state = { c: "", n: "", i: [] };
   let selected = -1;          // index into state.i
   let held = null;            // { id, rot, from } item being placed or moved
@@ -107,6 +109,34 @@ if (typeof document !== "undefined") (function app() {
     const el = $("notice");
     el.textContent = msg || "";
     el.hidden = !msg;
+  }
+
+  function drawSprite(parent, item, attrs, fallback) {
+    const declared = typeof item.sprite === "string" && item.sprite.match(/^sprites\/([^/\\]+\.png)$/);
+    const filename = encodeURIComponent(declared ? declared[1] : item.id + ".png");
+    const sources = [localSprites.get(item.id), "./sprites/" + filename];
+    if (declared) sources.push("./dbo_sprites/" + filename);
+    const urls = sources.filter((url) => url && !missingSprites.has(url));
+    if (!urls.length) return;
+
+    const image = svgEl("image", { class: "sprite", visibility: "hidden", ...attrs });
+    let url = urls.shift();
+    image.addEventListener("load", () => {
+      image.setAttribute("visibility", "visible");
+      if (fallback) fallback.setAttribute("visibility", "hidden");
+    }, { once: true });
+    image.addEventListener("error", () => {
+      missingSprites.add(url);
+      url = urls.shift();
+      if (url) image.setAttribute("href", url);
+      else image.remove();
+    });
+    image.setAttribute("href", url);
+    parent.appendChild(image);
+  }
+
+  function bounds(cells) {
+    return [Math.max(...cells.map(([x]) => x)) + 1, Math.max(...cells.map(([, y]) => y)) + 1];
   }
 
   // Draw an item's polyomino into a group at pixel offset (ox, oy).
@@ -131,11 +161,11 @@ if (typeof document !== "undefined") (function app() {
   }
 
   function thumb(item) {
-    const cells = item.cells && item.cells.length ? item.cells : [[0, 0]];
-    const w = Math.max(...cells.map((c) => c[0])) + 1, h = Math.max(...cells.map((c) => c[1])) + 1;
+    const [w, h] = bounds(rotateCells(item.cells, 0));
     const size = Math.min(40 / Math.max(w, h), 14);
     const svg = svgEl("svg", { width: 44, height: 44, viewBox: "0 0 44 44", "aria-hidden": "true" });
-    drawShape(svg, item, 0, (44 - w * size) / 2, (44 - h * size) / 2, size);
+    const { g } = drawShape(svg, item, 0, (44 - w * size) / 2, (44 - h * size) / 2, size);
+    drawSprite(svg, item, { x: 2, y: 2, width: 40, height: 40 }, g);
     return svg;
   }
 
@@ -201,16 +231,31 @@ if (typeof document !== "undefined") (function app() {
     state.i.forEach((e, idx) => {
       if (!e.at || (held && held.from === idx)) return;
       const item = itemOf(e.id);
-      const { g, cells } = drawShape(svg, item, e.at[2], e.at[0] * CELL, e.at[1] * CELL, CELL, { opacity: 0.35 });
+      const [x, y, rot] = e.at;
+      const ox = x * CELL, oy = y * CELL;
+      const { g, cells } = drawShape(svg, item, rot, ox, oy, CELL, { opacity: 0.35 });
       g.setAttribute("class", "placed" + (idx === selected ? " sel" : ""));
       g.dataset.idx = idx;
+      const [w, h] = bounds(cells);
+      const [width, height] = rot % 2 ? [h * CELL, w * CELL] : [w * CELL, h * CELL];
+      const clipId = "sprite-clip-" + idx;
+      const clip = svgEl("clipPath", { id: clipId });
+      for (const [cx, cy] of cells) {
+        clip.appendChild(svgEl("rect", { x: ox + cx * CELL, y: oy + cy * CELL, width: CELL, height: CELL }));
+      }
+      const artwork = svgEl("g", { "clip-path": `url(#${clipId})` });
+      drawSprite(artwork, item, {
+        x: 4 - width / 2, y: 4 - height / 2, width: width - 8, height: height - 8,
+        transform: `translate(${ox + w * CELL / 2} ${oy + h * CELL / 2}) rotate(${rot * 90})`,
+      });
+      g.append(clip, artwork);
       const title = svgEl("title", {});
       title.textContent = `${item.name} · ${e.p.toUpperCase()}${e.lv > 1 ? " · L" + e.lv : ""}`;
       g.appendChild(title);
       const [bx, by] = cells[0];
       const badge = (e.p === "core" ? "CORE" : "FLEX") + (e.lv > 1 ? ` L${e.lv}` : "");
       const t = svgEl("text", {
-        x: (e.at[0] + bx) * CELL + 6, y: (e.at[1] + by) * CELL + 15, "font-size": 10, "font-weight": 700,
+        x: ox + bx * CELL + 6, y: oy + by * CELL + 15, "font-size": 10, "font-weight": 700,
         fill: e.p === "core" ? "#ffd84a" : "#4fe3c1", "pointer-events": "none",
       });
       t.textContent = badge;
@@ -505,6 +550,25 @@ if (typeof document !== "undefined") (function app() {
     };
     reader.readAsText(file);
   });
+  $("importSpritesBtn").addEventListener("click", () => $("importSpritesFile").click());
+  $("importSpritesFile").addEventListener("change", (ev) => {
+    let count = 0;
+    for (const file of ev.target.files) {
+      if (!/\.png$/i.test(file.name)) continue;
+      const id = file.name.slice(0, -4);
+      const previous = localSprites.get(id);
+      if (previous) {
+        URL.revokeObjectURL(previous);
+        missingSprites.delete(previous);
+      }
+      localSprites.set(id, URL.createObjectURL(file));
+      count++;
+    }
+    ev.target.value = "";
+    if (!count) return;
+    render();
+    notice(`Imported ${count} sprite files.`);
+  });
   window.addEventListener("hashchange", () => {
     if (location.hash.startsWith("#build=") && location.hash.slice(7) !== encodeBuild(state)) loadCode(location.hash);
   });
@@ -512,12 +576,16 @@ if (typeof document !== "undefined") (function app() {
   // ---------- Boot ----------
 
   (async () => {
-    try {
-      const res = await fetch("./items.json");
-      if (!res.ok) throw new Error(res.status);
-      setCatalog(await res.json());
-    } catch (_) {
-      notice("Could not load items.json (opening the file directly blocks fetch). Click Import items.json to load a catalog.");
+    for (const path of ["./dbo_items.json", "./items.json"]) {
+      try {
+        const res = await fetch(path);
+        if (!res.ok) continue;
+        setCatalog(await res.json());
+        break;
+      } catch (_) { /* Try the bundled catalog or allow a local import. */ }
+    }
+    if (!catalog.items.length) {
+      notice("Click Import items.json to load a catalog.");
       renderFilters();
     }
     if (!(location.hash.startsWith("#build=") && loadCode(location.hash))) commit();

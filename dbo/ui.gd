@@ -806,9 +806,12 @@ class SettingsLayer extends CanvasLayer:
 
 	var changed: Callable  # (key: String, value)
 	var reset_stats_pressed: Callable
+	var export_game_data_pressed: Callable
 	var _btn: Button
 	var _auto_battle_label: Label
 	var _auto_hint_label: Label
+	var _export_status: Label
+	var _export_status_until := 0
 	var _blocker: Control
 	var _fly: PanelContainer
 	var _pages: Array = []
@@ -890,6 +893,9 @@ class SettingsLayer extends CanvasLayer:
 		dbg_page.add_theme_constant_override("separation", 2)
 		for it in DEBUG:
 			_add_entry(dbg_page, it)
+		var export_btn := _cycle_button(_on_export_game_data_pressed)
+		export_btn.text = "Export Game Data (Shift+F8)"
+		dbg_page.add_child(export_btn)
 		box.add_child(dbg_page)
 		_pages.append(dbg_page)
 		box.add_child(HSeparator.new())
@@ -899,6 +905,7 @@ class SettingsLayer extends CanvasLayer:
 		box.add_child(keys)
 		_fly.visible = false
 		add_child(_fly)
+		_export_status = _hint_label()
 		_show_tab(0, false)
 
 	func _add_entry(page: VBoxContainer, it: Array) -> void:
@@ -1051,7 +1058,7 @@ class SettingsLayer extends CanvasLayer:
 
 	func _refresh_labels() -> void:
 		var corner := int(_vals.get("corner", 0)) % CORNER_NAMES.size()
-		_corner_btn.text = "Panel corner: %s  (Shift+F8)" % CORNER_NAMES[corner]
+		_corner_btn.text = "Panel corner: %s" % CORNER_NAMES[corner]
 		_size_btn.text = "Text size: %s" % _size_name(float(_vals.get("text_size", 1.0)))
 		var lang_txt := I18n.t("lang_btn", [I18n.lang_display()])
 		if _lang_btn != null:
@@ -1127,6 +1134,17 @@ class SettingsLayer extends CanvasLayer:
 		if reset_stats_pressed.is_valid():
 			reset_stats_pressed.call()
 
+	func _on_export_game_data_pressed() -> void:
+		if export_game_data_pressed.is_valid():
+			export_game_data_pressed.call()
+
+	func show_export_status(text: String, col: Color) -> void:
+		_export_status.text = text
+		_export_status.add_theme_color_override("font_color", col)
+		_export_status.reset_size()
+		_export_status_until = Time.get_ticks_msec() + 4000
+		_export_status.show()
+
 	func _show_tab(i: int, save: bool) -> void:
 		i = clampi(i, 0, _pages.size() - 1)
 		for j in _pages.size():
@@ -1188,6 +1206,9 @@ class SettingsLayer extends CanvasLayer:
 
 	## Called by main every frame: follow the REPORT BUG button, hide on the pause menu.
 	func tick(paused: bool, in_run: bool) -> void:
+		if _export_status.visible:
+			_export_status.visible = Time.get_ticks_msec() < _export_status_until
+			_export_status.position = Vector2((get_viewport().get_visible_rect().size.x - _export_status.size.x) * 0.5, 12.0)
 		var now := Time.get_ticks_msec() / 1000.0
 		_find_t += clampf(now - _last_real, 0.0, 0.5) if _last_real > 0.0 else 0.0
 		_last_real = now

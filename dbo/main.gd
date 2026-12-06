@@ -3,7 +3,7 @@ extends Node
 #   F6        optimize inventory / clear preview
 #   Shift+F6  apply the shown preview (Solo-PvE only)
 #   F8        show / hide (also reloads user://dbo_weights.json)
-#   Shift+F8  move to the next screen corner
+#   Shift+F8  export the item catalog and sprites
 
 const S = preload("res://dbo/state.gd")
 const I18n = preload("res://dbo/i18n.gd")
@@ -15,6 +15,7 @@ const InventorySolver = preload("res://dbo/autosorter/solver.gd")
 const InventoryApply = preload("res://dbo/autosorter/apply.gd")
 const Auto = preload("res://dbo/auto.gd")
 const Build = preload("res://dbo/build.gd")
+const Probe = preload("res://dbo/probe.gd")
 
 const SHOW_STATS := false  # parked for now; flip to true to bring the stats block back
 
@@ -150,6 +151,7 @@ func _ready() -> void:
 	add_child(settings_ui)
 	settings_ui.changed = _on_setting
 	settings_ui.reset_stats_pressed = _on_reset_stats
+	settings_ui.export_game_data_pressed = _export_game_data
 	settings_ui.sync(settings)
 	_apply_settings()
 	if shown:
@@ -221,7 +223,7 @@ func _apply_settings() -> void:
 	_build_status()
 	# F9 dumper: only while its debug setting is on.
 	if bool(settings["debug_dump"]) and (_probe == null or not is_instance_valid(_probe)):
-		_probe = load("res://dbo/probe.gd").new()
+		_probe = Probe.new()
 		_probe.name = "DboProbe2"
 		add_child(_probe)
 	elif not bool(settings["debug_dump"]) and _probe != null and is_instance_valid(_probe):
@@ -354,13 +356,13 @@ func _process(delta: float) -> void:
 	var f8 := Input.is_physical_key_pressed(KEY_F8)
 	if f8 and not _f8_was:
 		if Input.is_physical_key_pressed(KEY_SHIFT):
-			_on_setting("corner", (int(settings["corner"]) + 1) % Ui.CORNERS.size())
+			_export_game_data()
 		else:
 			_on_setting("shown", not shown)
 			if shown:
 				ui.flash_help()
 			_char = ""  # forces a weights reload
-		settings_ui.sync(settings)
+			settings_ui.sync(settings)
 	_f8_was = f8
 	var alt := Input.is_physical_key_pressed(KEY_ALT)
 	if alt != _alt:
@@ -589,7 +591,7 @@ func _refresh() -> void:
 		ui.set_marks(cs_marks)
 		return
 
-	var help := "[b][color=%s]DUNGEONBOUND OVERLAY[/color][/b]  [color=%s]F8 hide · Shift+F8 move[/color]" % [GOLD, DIM]
+	var help := "[b][color=%s]DUNGEONBOUND OVERLAY[/color][/b]  [color=%s]F8 hide · Shift+F8 export[/color]" % [GOLD, DIM]
 	if not snap["ok"]:
 		ui.render(help, "[color=%s]Game data not found: %s[/color]" % [BAD, ", ".join(PackedStringArray(snap["notes"]))], [], "", "")
 		ui.render_adv_tooltip("", null)
@@ -2535,6 +2537,12 @@ func _esc(s: String) -> String:
 
 
 # ---------------------------------------------------------------- debug
+
+func _export_game_data() -> void:
+	var status := Probe.export_game_data(get_tree().root, OS.get_executable_path().get_base_dir())
+	print("[DBO] ", status)
+	settings_ui.show_export_status(status, Color(GOOD if status.begins_with("Exported") else BAD))
+
 
 ## Writes dbo_debug.txt next to the exe once per run, to check our assumptions.
 func _write_debug(root: Node, snap: Dictionary) -> void:

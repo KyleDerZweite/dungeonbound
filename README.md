@@ -51,9 +51,11 @@ whenever the button they press is visible and enabled.
    flex items, and `MERGE` (amber) when you own the item below its target
    level. Smart Auto-Pick adds a bonus to options with build items, so it
    prefers them when the scores are otherwise close.
-4. To give the planner your game's full item list, enable **F9 state dumps**
-   under **dbo → Debug** and press F9. This writes `dbo_items.json` next to the
-   game executable; load it in the planner with **Import items.json**.
+4. Press **Shift+F8** or click **Export Game Data (Shift+F8)** under **DBO → Debug**.
+   The export writes `dbo_items.json` and `dbo_sprites/` next to the game executable.
+   Copy both into `docs/planner/` to use them when serving the planner.
+   In a browser, you can also use **Import items.json** to select `dbo_items.json`
+   and **Import sprites** to select the PNG files in `dbo_sprites/`.
 
 ## Hotkeys
 
@@ -62,7 +64,9 @@ whenever the button they press is visible and enabled.
 | F5 | Reload overlay scripts. |
 | F6 | Show the optimized inventory preview. Press again to clear it. |
 | Shift+F6 | Apply the shown preview, same as its **Apply** button. Solo-PvE and Co-op. Not in combat or during a drag. If any step fails, the previous layout is restored. |
-| F9 | Write a debug dump and `dbo_items.json` next to the game executable when F9 state dumps are enabled. |
+| F8 | Show or hide the overlay. |
+| Shift+F8 | Export the item catalog and sprites next to the game executable. |
+| F9 | Write a debug dump next to the game executable when F9 state dumps are enabled. |
 
 ## Uninstall
 
