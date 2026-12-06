@@ -1,6 +1,8 @@
 extends CanvasLayer
 # Overlay panels. Highlights pass mouse input through to the game.
 
+const I18n = preload("res://dbo/i18n.gd")
+
 const CORNERS := [
 	Control.PRESET_TOP_RIGHT, Control.PRESET_BOTTOM_RIGHT,
 	Control.PRESET_BOTTOM_LEFT, Control.PRESET_TOP_LEFT,
@@ -8,6 +10,7 @@ const CORNERS := [
 const HELP_SECONDS := 6.0
 const WIDTH := 430.0
 const HOVER_WIDTH := 400.0
+const ADV_TIP_WIDTH := 320.0
 
 
 ## Full-screen layer that draws highlight boxes around shop cards,
@@ -178,6 +181,10 @@ var _rows: VBoxContainer
 var _tail: RichTextLabel
 var _hover_panel: PanelContainer
 var _hover: RichTextLabel
+var _adv_tip_panel: PanelContainer
+var _adv_tip: RichTextLabel
+var _adv_tip_anchor: Control
+var _adv_tip_avoid := Rect2()
 var _marks: Marks
 var _battle_panel: PanelContainer
 var _scale_panel: PanelContainer
@@ -216,6 +223,12 @@ func _init() -> void:
 	_hover = _label(HOVER_WIDTH)
 	_hover_panel.add_child(_hover)
 	add_child(_hover_panel)
+
+	_adv_tip_panel = _make_panel()
+	_adv_tip = _label(ADV_TIP_WIDTH)
+	_adv_tip_panel.add_child(_adv_tip)
+	_adv_tip_panel.visible = false
+	add_child(_adv_tip_panel)
 
 	# Scaling items panel, sits under the main panel.
 	_scale_panel = _make_panel()
@@ -405,7 +418,7 @@ func set_font_scale(f: float) -> void:
 			_apply_fs(l)
 	_marks.font_scale = font_scale
 	_marks.queue_redraw()
-	for pnl in [_panel, _hover_panel, _scale_panel, _battle_panel, _stats_panel]:
+	for pnl in [_panel, _hover_panel, _adv_tip_panel, _scale_panel, _battle_panel, _stats_panel]:
 		pnl.reset_size()
 	if is_inside_tree():
 		place.call_deferred()
@@ -482,6 +495,54 @@ func render_battle(text: String) -> void:
 		_battle_panel.position = Vector2((vp.x - sz.x) / 2.0, 12.0)
 
 
+func render_adv_tooltip(text: String, anchor: Control, avoid_rect := Rect2()) -> void:
+	if text == "" or anchor == null or not is_instance_valid(anchor):
+		_adv_tip_panel.visible = false
+		_adv_tip_anchor = null
+		return
+	_adv_tip_anchor = anchor
+	_adv_tip_avoid = avoid_rect
+	_adv_tip_panel.visible = true
+	if _put_text(_adv_tip, text):
+		_adv_tip_panel.reset_size()
+	_place_adv_tip()
+
+
+func _place_adv_tip() -> void:
+	if not _adv_tip_panel.visible or not is_inside_tree():
+		return
+	if _adv_tip_anchor == null or not is_instance_valid(_adv_tip_anchor):
+		_adv_tip_panel.visible = false
+		return
+	var ar := Marks.card_rect(_adv_tip_anchor)
+	if ar.size == Vector2.ZERO:
+		_adv_tip_panel.visible = false
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var sz := _adv_tip_panel.get_combined_minimum_size()
+	_adv_tip_panel.size = sz
+	var right_pos := Vector2(ar.end.x + 12.0, ar.position.y)
+	var left_pos := Vector2(ar.position.x - sz.x - 12.0, ar.position.y)
+	var right_rect := Rect2(right_pos, sz)
+	var left_rect := Rect2(left_pos, sz)
+	var has_avoid := _adv_tip_avoid.size != Vector2.ZERO
+	var right_fits := right_rect.end.x <= vp.x - 8.0
+	var left_fits := left_rect.position.x >= 8.0
+	var right_clear := right_fits and (not has_avoid or not right_rect.intersects(_adv_tip_avoid))
+	var left_clear := left_fits and (not has_avoid or not left_rect.intersects(_adv_tip_avoid))
+	var pos := right_pos
+	if right_clear:
+		pos = right_pos
+	elif left_clear:
+		pos = left_pos
+	elif right_fits:
+		pos = right_pos
+	elif left_fits:
+		pos = left_pos
+	var max_pos := (vp - sz - Vector2(8.0, 8.0)).max(Vector2(8.0, 8.0))
+	_adv_tip_panel.position = pos.clamp(Vector2(8.0, 8.0), max_pos)
+
+
 ## Main panel only appears on shop/loot screens; the hover panel appears on its own.
 func set_main_visible(v: bool) -> void:
 	if _panel.visible != v:
@@ -516,6 +577,8 @@ var _last_real := 0.0
 
 func _process(_delta: float) -> void:
 	_place_sort()
+	if _adv_tip_panel.visible:
+		_place_adv_tip()
 	# Real time, not game time: the game sets time_scale to 0 while paused.
 	var now := Time.get_ticks_msec() / 1000.0
 	var delta := clampf(now - _last_real, 0.0, 0.5) if _last_real > 0.0 else 0.0
@@ -695,9 +758,11 @@ class SettingsLayer extends CanvasLayer:
 		["shown", "Show overlay  (F8)"],
 		["@corner", ""],
 		["@size", ""],
+		["@lang", ""],
 		["compact", "Short text (scores only)"],
 		["scores", "Item scores on hover (no advice)"],
 		["score_badges", "Score on every item card"],
+		["adv_tooltip", ""],
 		["-", ""],
 		["predict", "Battle prediction"],
 		["auto_battle_start", "Auto-Battle-Start"],
@@ -740,6 +805,7 @@ class SettingsLayer extends CanvasLayer:
 	const ANCHOR_NAME := "CrawlReportBugButton"
 
 	var changed: Callable  # (key: String, value)
+	var reset_stats_pressed: Callable
 	var _btn: Button
 	var _auto_battle_label: Label
 	var _auto_hint_label: Label
@@ -747,9 +813,18 @@ class SettingsLayer extends CanvasLayer:
 	var _fly: PanelContainer
 	var _pages: Array = []
 	var _tab_btns: Array = []
+	var _tab_keys := ["tab_general", "tab_recs", "tab_advanced", "tab_debug"]
 	var _checks := {}
 	var _corner_btn: Button
 	var _size_btn: Button
+	var _lang_btn: Button
+	var _adv_lang_btn: Button
+	var _adv_tip_cb: CheckBox
+	var _reset_stats_btn: Button
+	var _adv_hdr_lbls: Array = []
+	var _adv_scroll: ScrollContainer
+	var _adv_rows: VBoxContainer
+	var _adv_empty_lbl: Label
 	var _build_status: Label
 	var _clear_build_btn: Button
 	var _vals := {}
@@ -792,22 +867,31 @@ class SettingsLayer extends CanvasLayer:
 		var tabs := HBoxContainer.new()
 		tabs.add_theme_constant_override("separation", 6)
 		box.add_child(tabs)
-		for i in 3:
+		for i in _tab_keys.size():
 			var tb := Button.new()
-			tb.text = ["GENERAL", "RECOMMENDATIONS", "DEBUG"][i]
+			tb.text = I18n.t(_tab_keys[i])
 			tb.toggle_mode = true
 			tb.focus_mode = Control.FOCUS_NONE
 			tb.pressed.connect(_show_tab.bind(i, true))
 			tabs.add_child(tb)
 			_tab_btns.append(tb)
 		box.add_child(HSeparator.new())
-		for list in [GENERAL, RECS, DEBUG]:
+		for list in [GENERAL, RECS]:
 			var page := VBoxContainer.new()
 			page.add_theme_constant_override("separation", 2)
 			for it in list:
 				_add_entry(page, it)
 			box.add_child(page)
 			_pages.append(page)
+		var adv_page := _build_advanced_page()
+		box.add_child(adv_page)
+		_pages.append(adv_page)
+		var dbg_page := VBoxContainer.new()
+		dbg_page.add_theme_constant_override("separation", 2)
+		for it in DEBUG:
+			_add_entry(dbg_page, it)
+		box.add_child(dbg_page)
+		_pages.append(dbg_page)
 		box.add_child(HSeparator.new())
 		var keys := Label.new()
 		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list\nF6: optimize inventory / clear preview\nShift+F6: apply preview (Solo-PvE)"
@@ -827,6 +911,9 @@ class SettingsLayer extends CanvasLayer:
 		elif key == "@size":
 			_size_btn = _cycle_button(_next_size)
 			page.add_child(_size_btn)
+		elif key == "@lang":
+			_lang_btn = _cycle_button(_next_lang)
+			page.add_child(_lang_btn)
 		elif key == "@build_controls":
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 6)
@@ -860,6 +947,88 @@ class SettingsLayer extends CanvasLayer:
 				page.add_child(cb)
 			_checks[key] = cb
 
+	func _build_advanced_page() -> VBoxContainer:
+		var page := VBoxContainer.new()
+		page.add_theme_constant_override("separation", 6)
+
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 8)
+		_adv_lang_btn = _cycle_button(_next_lang)
+		top.add_child(_adv_lang_btn)
+		_adv_tip_cb = CheckBox.new()
+		_adv_tip_cb.focus_mode = Control.FOCUS_NONE
+		_adv_tip_cb.toggled.connect(_on_toggled.bind("adv_tooltip"))
+		top.add_child(_adv_tip_cb)
+		_reset_stats_btn = Button.new()
+		_reset_stats_btn.focus_mode = Control.FOCUS_NONE
+		_reset_stats_btn.pressed.connect(_on_reset_stats_pressed)
+		top.add_child(_reset_stats_btn)
+		page.add_child(top)
+
+		page.add_child(HSeparator.new())
+
+		var hdr := HBoxContainer.new()
+		hdr.add_theme_constant_override("separation", 6)
+		var widths := [170.0, 72.0, 56.0, 180.0]
+		_adv_hdr_lbls = []
+		for w in widths:
+			var l := Label.new()
+			l.custom_minimum_size.x = w
+			l.add_theme_color_override("font_color", Color("#e8c060"))
+			hdr.add_child(l)
+			_adv_hdr_lbls.append(l)
+		page.add_child(hdr)
+
+		_adv_empty_lbl = Label.new()
+		_adv_empty_lbl.add_theme_color_override("font_color", Color("#8a8a8a"))
+		page.add_child(_adv_empty_lbl)
+
+		_adv_scroll = ScrollContainer.new()
+		_adv_scroll.custom_minimum_size = Vector2(490.0, 260.0)
+		_adv_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_adv_scroll.visible = false
+		_adv_rows = VBoxContainer.new()
+		_adv_rows.add_theme_constant_override("separation", 3)
+		_adv_scroll.add_child(_adv_rows)
+		page.add_child(_adv_scroll)
+		return page
+
+	func render_advanced_table(rows: Array) -> void:
+		if not _fly.visible or int(_vals.get("tab", 0)) != 2:
+			return
+		var empty := rows.is_empty()
+		_adv_empty_lbl.visible = empty
+		_adv_scroll.visible = not empty
+		if empty:
+			return
+		var widths := [170.0, 72.0, 56.0, 180.0]
+		while _adv_rows.get_child_count() < rows.size():
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 6)
+			for w in widths:
+				var l := Label.new()
+				l.custom_minimum_size.x = w
+				l.clip_text = true
+				l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				hb.add_child(l)
+			_adv_rows.add_child(hb)
+		for i in _adv_rows.get_child_count():
+			var hb: Control = _adv_rows.get_child(i)
+			hb.visible = i < rows.size()
+			if not hb.visible:
+				continue
+			var r: Dictionary = rows[i]
+			var l_name := hb.get_child(0) as Label
+			var l_last := hb.get_child(1) as Label
+			var l_total := hb.get_child(2) as Label
+			var l_det := hb.get_child(3) as Label
+			l_name.text = str(r.get("name", "?"))
+			l_name.add_theme_color_override("font_color", Color(str(r.get("color", "#ffffff"))))
+			l_last.text = str(r.get("last", "0"))
+			l_total.text = str(r.get("total", "0"))
+			l_det.text = str(r.get("detail", I18n.t("adv_none")))
+			l_det.add_theme_color_override("font_color", Color("#b0b0b0"))
+
 	func _cycle_button(cb: Callable) -> Button:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
@@ -875,6 +1044,8 @@ class SettingsLayer extends CanvasLayer:
 		_vals = settings.duplicate()
 		for k in _checks:
 			_checks[k].set_pressed_no_signal(bool(settings.get(k, not k.begins_with("auto_"))))
+		if _adv_tip_cb != null:
+			_adv_tip_cb.set_pressed_no_signal(bool(settings.get("adv_tooltip", true)))
 		_show_tab(int(settings.get("tab", 0)), false)
 		_refresh_labels()
 
@@ -882,6 +1053,25 @@ class SettingsLayer extends CanvasLayer:
 		var corner := int(_vals.get("corner", 0)) % CORNER_NAMES.size()
 		_corner_btn.text = "Panel corner: %s  (Shift+F8)" % CORNER_NAMES[corner]
 		_size_btn.text = "Text size: %s" % _size_name(float(_vals.get("text_size", 1.0)))
+		var lang_txt := I18n.t("lang_btn", [I18n.lang_display()])
+		if _lang_btn != null:
+			_lang_btn.text = lang_txt
+		if _adv_lang_btn != null:
+			_adv_lang_btn.text = lang_txt
+		for i in mini(_tab_btns.size(), _tab_keys.size()):
+			_tab_btns[i].text = I18n.t(_tab_keys[i])
+		var adv_txt := I18n.t("adv_tooltip")
+		if _checks.has("adv_tooltip"):
+			_checks["adv_tooltip"].text = adv_txt
+		if _adv_tip_cb != null:
+			_adv_tip_cb.text = adv_txt
+		if _reset_stats_btn != null:
+			_reset_stats_btn.text = I18n.t("reset_stats")
+		var hdr_keys := ["col_item", "col_last", "col_total", "col_triggers"]
+		for i in mini(_adv_hdr_lbls.size(), hdr_keys.size()):
+			_adv_hdr_lbls[i].text = I18n.t(hdr_keys[i])
+		if _adv_empty_lbl != null:
+			_adv_empty_lbl.text = I18n.t("adv_empty")
 		# Greyed out while their parent switch is off.
 		var recs := bool(_vals.get("recs", true))
 		for it in RECS:
@@ -898,6 +1088,11 @@ class SettingsLayer extends CanvasLayer:
 
 	func _set_val(key: String, v) -> void:
 		_vals[key] = v
+		if key == "adv_tooltip":
+			if _checks.has("adv_tooltip"):
+				_checks["adv_tooltip"].set_pressed_no_signal(bool(v))
+			if _adv_tip_cb != null:
+				_adv_tip_cb.set_pressed_no_signal(bool(v))
 		_refresh_labels()
 		if changed.is_valid():
 			changed.call(key, v)
@@ -924,6 +1119,13 @@ class SettingsLayer extends CanvasLayer:
 			if absf(SIZES[i][0] - cur) < 0.01:
 				idx = (i + 1) % SIZES.size()
 		_set_val("text_size", SIZES[idx][0])
+
+	func _next_lang() -> void:
+		_set_val("lang", I18n.next_mode(str(_vals.get("lang", "auto"))))
+
+	func _on_reset_stats_pressed() -> void:
+		if reset_stats_pressed.is_valid():
+			reset_stats_pressed.call()
 
 	func _show_tab(i: int, save: bool) -> void:
 		i = clampi(i, 0, _pages.size() - 1)
