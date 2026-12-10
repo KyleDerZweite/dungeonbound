@@ -21,12 +21,19 @@ var _f5_was := false
 var _err_layer: CanvasLayer = null
 var _err_label: Label = null
 var _err_left := 0.0
+var _reload_error := ""
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_mtimes = _read_mtimes()
 	_reload(false)
+	if not OS.get_environment("DBO_MCP_TOKEN").is_empty():
+		var bridge = load("res://dbo_mcp_bridge.gd")
+		if bridge is GDScript and bridge.can_instantiate():
+			add_child(bridge.new())
+		else:
+			push_warning("DBO MCP: dbo_mcp_bridge.gd is unavailable. See the developer setup in README.md.")
 
 
 func _dir() -> String:
@@ -98,12 +105,14 @@ func _reload(announce: bool) -> void:
 		return
 	_overlay = node
 	add_child(node)
+	_reload_error = ""
 	_reloading = false
 	if announce:
 		_show("Overlay reloaded", Color("#7cfc8a"), 2.0)
 
 
 func _fail(what: String) -> void:
+	_reload_error = what
 	_reloading = false
 	_show("Overlay reload FAILED: %s – fix it and save again (or press F5).\n%s" % [what, _last_errors()], Color("#ff7070"), 30.0)
 
