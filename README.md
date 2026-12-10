@@ -87,6 +87,49 @@ Download both files to the same folder and run
 To build the same files locally from an existing tag, run
 `bash scripts/package-overlay.sh vX.Y.Z OUTPUT_DIR` from the repository root.
 
+## Local Settings tests over MCP
+
+Install the overlay from this checkout. From the repository root, link the
+development bridge into the game directory next to `override.cfg`.
+
+```sh
+ln -s "$PWD/dev/mcp/bridge.gd" "/path/to/Dungeonbound/dbo_mcp_bridge.gd"
+```
+
+Generate a local token with `openssl rand -hex 32`. To start the bridge for one
+test session, set this Steam launch option on Linux or Proton, replacing
+`YOUR_LOCAL_TOKEN` with that value.
+
+```text
+DBO_MCP_TOKEN=YOUR_LOCAL_TOKEN %command%
+```
+
+In T3, add a project-local MCP server named `dungeonbound` with the stdio
+transport on the same machine as the game. Use the absolute path to
+[uv](https://docs.astral.sh/uv/) as the command. Set the arguments to `run`,
+`--script`, and the absolute path to `dev/mcp/server.py` in this checkout.
+Pass the same `DBO_MCP_TOKEN` as a protected environment value for the server.
+
+The bridge listens on `127.0.0.1:49731`. To use another port, set
+`DBO_MCP_PORT` to the same value in the Steam launch options and MCP
+environment. Remove the launch option when finished. The development bridge
+lives outside the release package and only starts when its token is set.
+
+Call `status` first. If it reports no listener, check whether the game is
+running with the updated loader and check the Godot log for `DBO MCP`. If it
+reports a connected bridge and ready loader, use `inspect_settings` to see
+whether the native Options panel and its DBO Settings entry are visible. Leave
+the main menu's Options panel open when testing that entry. In a run,
+`inspect_settings` can also find the in-game DBO button.
+
+Call `open_settings` with `main_menu` or `in_game`, then use `search_settings`
+to check the displayed controls. An empty query restores the selected tab.
+Call `close_settings` to dismiss the flyout. These tools leave saved game and
+overlay settings untouched.
+
+On Linux, run the headless fixture through MCP with
+`uv run --script dev/mcp/smoke.py /absolute/path/to/godot`.
+
 ## Attribution
 
 Andy Maesen created the original overlay, [arxae/DungeonboundOverlay](https://github.com/arxae/DungeonboundOverlay).
