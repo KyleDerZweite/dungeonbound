@@ -156,7 +156,7 @@ async def check(godot, project):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(
-            "Usage: uv run --script dev/mcp/smoke.py /absolute/path/to/godot"
+            "Usage: uv run --script apps/mcp/smoke.py /absolute/path/to/godot"
         )
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     cache.mkdir(parents=True, exist_ok=True)
@@ -167,7 +167,7 @@ if __name__ == "__main__":
         )
         for name, source in {
             "override.cfg": REPO / "override.cfg",
-            "dbo": REPO / "dbo",
+            "dbo": REPO / "src",
             "dbo_mcp_bridge.gd": HERE / "bridge.gd",
             "fixture.gd": HERE / "fixture.gd",
         }.items():

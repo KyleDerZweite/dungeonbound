@@ -34,16 +34,18 @@ The ZIP contains `override.cfg` and the overlay scripts under `dbo/`.
 Download both files to the same folder and run
 `sha256sum -c dungeonbound-overlay-vX.Y.Z.zip.sha256` to verify the ZIP.
 
-To build the same files locally from an existing tag, run
+With `zip` installed, build the same files locally from an existing tag by running
 `bash scripts/package-overlay.sh vX.Y.Z OUTPUT_DIR` from the repository root.
 
 ## Local Settings tests over MCP
 
-Install the overlay from this checkout. From the repository root, link the
+Install the overlay from this checkout. If you linked the bridge from the old
+`dev/mcp/` directory, remove that link and update the configured MCP server
+path. From the repository root, link the
 development bridge into the game directory next to `override.cfg`.
 
 ```sh
-ln -s "$PWD/dev/mcp/bridge.gd" "/path/to/Dungeonbound/dbo_mcp_bridge.gd"
+ln -s "$PWD/apps/mcp/bridge.gd" "/path/to/Dungeonbound/dbo_mcp_bridge.gd"
 ```
 
 Generate a local token with `openssl rand -hex 32`. To start the bridge for one
@@ -57,7 +59,7 @@ DBO_MCP_TOKEN=YOUR_LOCAL_TOKEN %command%
 In T3, add a project-local MCP server named `dungeonbound` with the stdio
 transport on the same machine as the game. Use the absolute path to
 [uv](https://docs.astral.sh/uv/) as the command. Set the arguments to `run`,
-`--script`, and the absolute path to `dev/mcp/server.py` in this checkout.
+`--script`, and the absolute path to `apps/mcp/server.py` in this checkout.
 Pass the same `DBO_MCP_TOKEN` as a protected environment value for the server.
 
 The bridge listens on `127.0.0.1:49731`. To use another port, set
@@ -78,4 +80,4 @@ Call `close_settings` to dismiss the flyout. These tools leave saved game and
 overlay settings untouched.
 
 On Linux, run the headless fixture through MCP with
-`uv run --script dev/mcp/smoke.py /absolute/path/to/godot`.
+`uv run --script apps/mcp/smoke.py /absolute/path/to/godot`.

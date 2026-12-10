@@ -9,18 +9,26 @@ if (!(Test-Path -LiteralPath $directory -PathType Container)) {
 }
 
 foreach ($entry in @('override.cfg', 'dbo')) {
-    $source = Join-Path $PSScriptRoot $entry
+    $sources = @(Get-OverlaySource $entry)
+    if ($entry -eq 'dbo') {
+        $sources += Join-Path $PSScriptRoot 'dbo'
+    }
     $destination = Join-Path $directory $entry
     $receipt = Get-CopyReceipt $directory $entry
     $item = Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
     $matchesCopy = !$item -or ($item.PSIsContainer -eq ($entry -eq 'dbo') -and !(Test-ReparsePoint $item))
-    if (Test-OverlayLink $item $source) {
-        Remove-OverlayEntry $item
-    } elseif ($matchesCopy -and (Test-CopyReceipt $receipt $source)) {
-        if ($item) {
+    foreach ($source in $sources) {
+        if (Test-OverlayLink $item $source) {
             Remove-OverlayEntry $item
+            break
         }
-        [IO.File]::Delete($receipt)
+        if ($matchesCopy -and (Test-CopyReceipt $receipt $source)) {
+            if ($item) {
+                Remove-OverlayEntry $item
+            }
+            [IO.File]::Delete($receipt)
+            break
+        }
     }
 }
 

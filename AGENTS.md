@@ -8,13 +8,13 @@ runtime nodes.
 
 | Area | Path |
 | --- | --- |
-| Game entry point and script reload | [override.cfg](override.cfg), [dbo/loader.gd](dbo/loader.gd) |
-| Overlay lifecycle, settings, and recommendations | [dbo/main.gd](dbo/main.gd) |
-| Overlay controls and localization | [dbo/ui.gd](dbo/ui.gd), [dbo/i18n.gd](dbo/i18n.gd) |
-| Build code parsing and item matching | [dbo/build.gd](dbo/build.gd) |
-| Inventory snapshot, solver, and apply | [dbo/autosorter/](dbo/autosorter/) |
+| Game entry point and script reload | [override.cfg](override.cfg), [src/loader.gd](src/loader.gd) |
+| Overlay lifecycle, settings, and recommendations | [src/main.gd](src/main.gd) |
+| Overlay controls and localization | [src/ui.gd](src/ui.gd), [src/i18n.gd](src/i18n.gd) |
+| Build code parsing and item matching | [src/build.gd](src/build.gd) |
+| Inventory snapshot, solver, and apply | [src/autosorter/](src/autosorter/) |
 | Static Build Planner and bundled catalog | [docs/planner/](docs/planner/) |
-| Development Settings bridge and headless fixture | [dev/mcp/](dev/mcp/) |
+| Development Settings bridge and headless fixture | [apps/mcp/](apps/mcp/) |
 | Installation and hotkeys | [User guide](docs/user/00_overlay_and_planner.md) |
 | Local verification and release packaging | [Development guide](docs/operations/00_development.md) |
 | Runtime structure and terminology | [Architecture](docs/internals/01_architecture.md), [Glossary](docs/internals/00_glossary.md) |
@@ -38,7 +38,7 @@ runtime nodes.
   or written.
 - Serve the planner over HTTP to verify catalog loading. A direct HTML file
   open can fall back to manual import.
-- Keep the token-gated development MCP bridge under `dev/mcp/`. Release
-  packages are built from the tagged `override.cfg` and `dbo/` GDScript files.
+- Keep the token-gated development MCP bridge under `apps/mcp/`. Release
+  packages place tagged `src/` GDScript files under `dbo/` alongside `override.cfg`.
 - Review the diff before finishing. Report what passed and which checks you
   could not run. Verify live game behavior when the change depends on it.
