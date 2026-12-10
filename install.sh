@@ -56,18 +56,27 @@ find_game() {
     return 1
 }
 
+overlay_source() {
+    if [[ "$1" == dbo ]]; then
+        printf '%s/src\n' "$project_dir"
+    else
+        printf '%s/%s\n' "$project_dir" "$1"
+    fi
+}
+
 is_overlay_link() {
     local entry=$1 link="$game_dir/$1"
-    [[ -L "$link" && "$(readlink "$link")" == "$project_dir/$entry" ]]
+    [[ -L "$link" && "$(readlink "$link")" == "$(overlay_source "$entry")" ]]
 }
 
 install_overlay() {
     find_game "$@"
-    local entry link
+    local entry link source
     for entry in "${entries[@]}"; do
         link="$game_dir/$entry"
-        if [[ ! -e "$project_dir/$entry" ]]; then
-            printf 'Missing overlay source: %s\n' "$project_dir/$entry" >&2
+        source=$(overlay_source "$entry")
+        if [[ ! -e "$source" ]]; then
+            printf 'Missing overlay source: %s\n' "$source" >&2
             return 1
         fi
         if ! is_overlay_link "$entry" && [[ -e "$link" || -L "$link" ]]; then
@@ -91,7 +100,7 @@ install_overlay() {
         if is_overlay_link "$entry"; then
             continue
         fi
-        if ! ln "${ln_options[@]}" "$project_dir/$entry" "$game_dir/$entry"; then
+        if ! ln "${ln_options[@]}" "$(overlay_source "$entry")" "$game_dir/$entry"; then
             for installed in ${created[@]+"${created[@]}"}; do
                 if is_overlay_link "$installed"; then
                     rm -- "$game_dir/$installed"

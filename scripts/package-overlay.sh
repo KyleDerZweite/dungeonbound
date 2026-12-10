@@ -10,7 +10,20 @@ fi
 ref=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 archive="dungeonbound-overlay-$tag.zip"
 mkdir -p -- "$2"
-git archive --format=zip --output="$2/$archive" "$ref" override.cfg ':(glob)dbo/**/*.gd'
+output_dir=$(cd -- "$2" && pwd -P)
+if git cat-file -e "$ref:src" 2>/dev/null; then
+	staging=$(mktemp -d)
+	trap 'rm -rf -- "$staging"' EXIT
+	git archive "$ref" override.cfg ':(glob)src/**/*.gd' | tar -xf - -C "$staging"
+	mv -- "$staging/src" "$staging/dbo"
+	(
+		cd -- "$staging"
+		zip -q -r -X "$archive" override.cfg dbo
+	)
+	mv -f -- "$staging/$archive" "$output_dir/$archive"
+else
+	git archive --format=zip --output="$output_dir/$archive" "$ref" override.cfg ':(glob)dbo/**/*.gd'
+fi
 (
 	cd -- "$2"
 	sha256sum "$archive" > "$archive.sha256"

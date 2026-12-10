@@ -41,6 +41,13 @@ function Test-OverlayLink($Item, [string]$Source) {
     return (Test-ReparsePoint $Item) -and @($Item.Target) -contains $Source
 }
 
+function Get-OverlaySource([string]$Entry) {
+    if ($Entry -eq 'dbo') {
+        return Join-Path $PSScriptRoot 'src'
+    }
+    return Join-Path $PSScriptRoot $Entry
+}
+
 function Get-CopyReceipt([string]$Directory, [string]$Entry) {
     return Join-Path $Directory ".dungeonbound-overlay-$Entry.copy"
 }
@@ -65,7 +72,7 @@ function Install-Overlay([string]$Directory) {
     $receipts = @()
     $pending = @()
     foreach ($entry in $entries.Keys) {
-        $source = Join-Path $PSScriptRoot $entry
+        $source = Get-OverlaySource $entry
         $destination = Join-Path $Directory $entry
         $receipt = Get-CopyReceipt $Directory $entry
         Get-Item -LiteralPath $source -ErrorAction Stop | Out-Null
@@ -83,7 +90,7 @@ function Install-Overlay([string]$Directory) {
 
     try {
         foreach ($entry in $pending) {
-            $source = Join-Path $PSScriptRoot $entry
+            $source = Get-OverlaySource $entry
             $destination = Join-Path $Directory $entry
             try {
                 $link = New-Item -Path $destination -ItemType $entries[$entry] -Value $source -ErrorAction Stop

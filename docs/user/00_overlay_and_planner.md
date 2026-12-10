@@ -53,6 +53,14 @@ whenever the button they press is visible and enabled.
 | Shift+F8 | Export the item catalog and sprites next to the game executable. |
 | F9 | Write a debug dump next to the game executable when F9 state dumps are enabled. |
 
+## Refresh an older checkout installation
+
+Close Dungeonbound and run the uninstaller from the checkout you originally
+used. Update that checkout and reinstall into the same game directory. If you
+already updated the checkout, its uninstaller also recognizes links and
+Windows copy receipts for the old `dbo/` source. The refresh preserves your
+game saves and overlay settings.
+
 ## Uninstall
 
 Run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` on Windows or
