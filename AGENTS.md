@@ -13,7 +13,7 @@ runtime nodes.
 | Overlay controls and localization | [src/ui.gd](src/ui.gd), [src/i18n.gd](src/i18n.gd) |
 | Build code parsing and item matching | [src/build.gd](src/build.gd) |
 | Inventory snapshot, solver, and apply | [src/autosorter/](src/autosorter/) |
-| Static Build Planner and bundled catalog | [docs/planner/](docs/planner/) |
+| Static Build Planner and bundled catalog | [apps/planner/](apps/planner/) |
 | Development Settings bridge and headless fixture | [apps/mcp/](apps/mcp/) |
 | Installation and hotkeys | [User guide](docs/user/00_overlay_and_planner.md) |
 | Local verification and release packaging | [Development guide](docs/operations/00_development.md) |

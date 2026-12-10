@@ -47,7 +47,7 @@ const SETTINGS_DEFAULTS := {
 	"lang": "auto", "adv_tooltip": true,
 	"scores": false, "score_badges": false, "auto_battle_start": false,
 	"auto_collect": false, "auto_pick": false, "auto_continue": false,
-	# Build code pasted from the online planner (docs/planner); bias = Auto-Pick bonus for core items.
+	# Build code pasted from the online planner (apps/planner); bias = Auto-Pick bonus for core items.
 	"build_code": "", "build_enabled": true, "build_bias": 25.0,
 	# Recommendations ("recs" switches them all off, keeping each one's own setting).
 	# Individual recommendations are opt-in except for the path advisor.

@@ -16,7 +16,7 @@ placements, and applies a current plan after the player confirms it.
 
 ## Build Planner
 
-The [planner](../planner/) is a static HTML and JavaScript app. It loads a
+The [planner](../../apps/planner/) is a static HTML and JavaScript app. It loads a
 catalog and sprites and encodes the loadout into a `DB1:` code.
 [build.gd](../../src/build.gd) decodes builds in the overlay and matches items
 for shop, pick, and loot badges. The planner and overlay share that format.

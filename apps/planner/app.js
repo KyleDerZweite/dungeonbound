@@ -7,7 +7,7 @@ const GRID = 8;
 const RARITY_COLOR = ["#d8d8d8", "#6fdc6f", "#5fa8ff", "#c07cff", "#ffa040", "#ff5f5f"];
 const RARITY_NAME = ["Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic"];
 
-// ---------- Codec (shared contract with dbo/build.gd) ----------
+// ---------- Codec (shared contract with src/build.gd) ----------
 
 function bytesToB64url(bytes) {
   let bin = "";
