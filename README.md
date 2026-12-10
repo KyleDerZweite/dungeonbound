@@ -26,8 +26,9 @@ If Steam detection fails, pass the game folder to the installer. Append
 `-GameDir "C:\path\to\Dungeonbound"` on Windows or
 `"/path/to/Dungeonbound"` on Linux and macOS.
 
-Use the in-game **dbo** button for overlay settings. If the Windows installer
-uses copies, uninstall and reinstall after updating the checkout.
+Open **DBO Settings** in the main menu's settings, or use the in-game **dbo**
+button. If the Windows installer uses copies, uninstall and reinstall after
+updating the checkout.
 
 Under **dbo → General**, Auto-Collect, Smart Auto-Pick and Auto-Continue are
 off by default. Each acts once per loot screen after a short countdown shown

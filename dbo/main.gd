@@ -391,7 +391,8 @@ func _process(delta: float) -> void:
 		_modal = get_tree().root.find_child("BattleModal", true, false) if Engine.get_process_frames() % 30 == 0 else null
 	if _modal is CanvasItem and _modal.is_visible_in_tree():
 		paused = true
-	settings_ui.tick(paused, _in_run)
+	var current_run = S.p(get_tree().root.get_node_or_null("Global"), "current_run")
+	settings_ui.tick(paused, S.p(current_run, "player") != null)
 	var s_open: bool = settings_ui.is_open()
 	if s_open != _settings_was_open:
 		_settings_was_open = s_open
