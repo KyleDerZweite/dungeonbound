@@ -27,8 +27,9 @@ If Steam detection fails, pass the game folder to the installer. Append
 `"/path/to/Dungeonbound"` on Linux and macOS.
 
 Open **DBO Settings** in the main menu's settings, or use the in-game **dbo**
-button. If the Windows installer uses copies, uninstall and reinstall after
-updating the checkout.
+button. **Search settings** filters controls across all tabs. Clear the query
+to return to the selected tab. If the Windows installer uses copies, uninstall
+and reinstall after updating the checkout.
 
 Under **dbo → General**, Auto-Collect, Smart Auto-Pick and Auto-Continue are
 off by default. Each acts once per loot screen after a short countdown shown
