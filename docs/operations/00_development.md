@@ -13,13 +13,13 @@ after changing any overlay file.
 From the repository root, serve the site with Python 3.
 
 ```sh
-python3 -m http.server --bind 127.0.0.1 --directory docs 8000
+python3 -m http.server --bind 127.0.0.1 --directory apps 8000
 ```
 
 Open `http://127.0.0.1:8000/planner/`. The planner loads its bundled catalog
-from `docs/planner/items.json` over HTTP. Opening the HTML file directly may
+from `apps/planner/items.json` over HTTP. Opening the HTML file directly may
 require importing the catalog manually. To try a fresh in-game export, copy
-`dbo_items.json` and `dbo_sprites/` into `docs/planner/` or use the planner's
+`dbo_items.json` and `dbo_sprites/` into `apps/planner/` or use the planner's
 import controls. The served planner checks `dbo_items.json` before the
 bundled catalog.
 
