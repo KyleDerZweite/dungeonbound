@@ -6,12 +6,17 @@ Follow the [quick start](../../README.md#get-started) to install the overlay.
 
 If Steam detection fails, pass the game folder to the installer. Append
 `-GameDir "C:\path\to\Dungeonbound"` on Windows or
-`"/path/to/Dungeonbound"` on Linux and macOS.
+`"/path/to/Dungeonbound"` on Linux and macOS. Run the same `install` command to
+update a release installation.
+
+The release installer requires an unowned `override.cfg` to match the overlay
+template exactly and asks before adopting it. If you decline or the file differs,
+the installer stops. Uninstall restores a file you agreed to replace. Existing
+checkout installations must be removed from their original checkout first.
 
 Open **DBO Settings** in the main menu's settings, or use the in-game **dbo**
 button. **Search settings** filters controls across all tabs. Clear the query
-to return to the selected tab. If the Windows installer uses copies, uninstall
-and reinstall after updating the checkout.
+to return to the selected tab.
 
 Under **dbo → General**, Auto-Collect, Smart Auto-Pick and Auto-Continue are
 off by default. Each acts once per loot screen after a short countdown shown
@@ -53,6 +58,14 @@ whenever the button they press is visible and enabled.
 | Shift+F8 | Export the item catalog and sprites next to the game executable. |
 | F9 | Write a debug dump next to the game executable when F9 state dumps are enabled. |
 
+## Install from a checkout
+
+Clone the repository. Run `./install.sh` on Linux or macOS, or
+`powershell -ExecutionPolicy Bypass -File .\install.ps1` on Windows. The same
+explicit game directory arguments are available. Restart Flatpak Steam after
+installing so it can read the checkout. If the Windows installer used copies,
+uninstall and reinstall after updating the checkout.
+
 ## Refresh an older checkout installation
 
 Close Dungeonbound and run the uninstaller from the checkout you originally
@@ -63,6 +76,29 @@ game saves and overlay settings.
 
 ## Uninstall
 
-Run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` on Windows or
-`./uninstall.sh` on Linux and macOS. If you supplied a game folder when
-installing, pass the same folder to the uninstaller.
+For a release installation, reuse the script from the quick start. Run
+`bash ./release-overlay.sh uninstall` on Linux, Steam Deck, or macOS, or
+`powershell -ExecutionPolicy Bypass -File .\release-overlay.ps1 uninstall`
+on Windows. Pass the same game path if you supplied one when installing.
+Uninstall keeps overlay settings and game saves.
+
+For a checkout installation, run `./uninstall.sh` on Linux or macOS, or
+`powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` on Windows, from
+the checkout you used to install.
+
+## Recover an interrupted release installation
+
+A hard interruption can leave `.dungeonbound-overlay-release.lock` in the
+game folder. Check the process ID in its `pid` file with `ps -p PID` or
+`Get-Process -Id PID` and wait if that installer is still running. Keep the lock
+folder and all its files until recovery is complete.
+
+- If `committed` exists, all moves completed. Move the lock folder out of the
+  game folder so future installer runs can proceed.
+- If `incoming` exists and `committed` does not, check each name listed in
+  `incoming`. A file or directory in the game folder whose name is missing
+  from `new/` was already placed. Move it back into `new/`. Then move each
+  entry in `old/` back into the game folder. Stop if anything would be
+  overwritten. When done, move the lock folder out of the game folder.
+- If both files are absent, moving the game files had not started. Move the
+  lock folder out of the game folder and retry.
