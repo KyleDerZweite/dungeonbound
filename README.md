@@ -76,6 +76,17 @@ Run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` on Windows or
 `./uninstall.sh` on Linux and macOS. If you supplied a game folder when
 installing, pass the same folder to the uninstaller.
 
+## Release packages
+
+Pushing a `vX.Y.Z` Git tag creates a GitHub Release with
+`dungeonbound-overlay-vX.Y.Z.zip` and `dungeonbound-overlay-vX.Y.Z.zip.sha256`.
+The ZIP contains `override.cfg` and the overlay scripts under `dbo/`.
+Download both files to the same folder and run
+`sha256sum -c dungeonbound-overlay-vX.Y.Z.zip.sha256` to verify the ZIP.
+
+To build the same files locally from an existing tag, run
+`bash scripts/package-overlay.sh vX.Y.Z OUTPUT_DIR` from the repository root.
+
 ## Attribution
 
 Andy Maesen created the original overlay, [arxae/DungeonboundOverlay](https://github.com/arxae/DungeonboundOverlay).
