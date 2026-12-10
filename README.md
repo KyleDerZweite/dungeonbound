@@ -26,8 +26,10 @@ If Steam detection fails, pass the game folder to the installer. Append
 `-GameDir "C:\path\to\Dungeonbound"` on Windows or
 `"/path/to/Dungeonbound"` on Linux and macOS.
 
-Use the in-game **dbo** button for overlay settings. If the Windows installer
-uses copies, uninstall and reinstall after updating the checkout.
+Open **DBO Settings** in the main menu's settings, or use the in-game **dbo**
+button. **Search settings** filters controls across all tabs. Clear the query
+to return to the selected tab. If the Windows installer uses copies, uninstall
+and reinstall after updating the checkout.
 
 Under **dbo → General**, Auto-Collect, Smart Auto-Pick and Auto-Continue are
 off by default. Each acts once per loot screen after a short countdown shown
@@ -73,6 +75,17 @@ whenever the button they press is visible and enabled.
 Run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` on Windows or
 `./uninstall.sh` on Linux and macOS. If you supplied a game folder when
 installing, pass the same folder to the uninstaller.
+
+## Release packages
+
+Pushing a `vX.Y.Z` Git tag creates a GitHub Release with
+`dungeonbound-overlay-vX.Y.Z.zip` and `dungeonbound-overlay-vX.Y.Z.zip.sha256`.
+The ZIP contains `override.cfg` and the overlay scripts under `dbo/`.
+Download both files to the same folder and run
+`sha256sum -c dungeonbound-overlay-vX.Y.Z.zip.sha256` to verify the ZIP.
+
+To build the same files locally from an existing tag, run
+`bash scripts/package-overlay.sh vX.Y.Z OUTPUT_DIR` from the repository root.
 
 ## Attribution
 

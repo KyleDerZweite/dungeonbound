@@ -16,6 +16,9 @@ const STRINGS := {
 		"tab_advanced": "ADVANCED",
 		"tab_debug": "DEBUG",
 		# Settings controls
+		"main_menu_settings": "DBO Settings",
+		"search_settings": "Search settings",
+		"search_no_results": "No matching settings",
 		"lang_btn": "Language: %s",
 		"lang_auto": "Auto (%s)",
 		"lang_en": "English",
@@ -81,6 +84,9 @@ const STRINGS := {
 		"tab_advanced": "ERWEITERT",
 		"tab_debug": "DEBUG",
 		# Settings controls
+		"main_menu_settings": "DBO-Einstellungen",
+		"search_settings": "Einstellungen suchen",
+		"search_no_results": "Keine passenden Einstellungen",
 		"lang_btn": "Sprache: %s",
 		"lang_auto": "Auto (%s)",
 		"lang_en": "English",

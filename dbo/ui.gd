@@ -751,8 +751,7 @@ func place() -> void:
 		_scale_panel.position = Vector2(sx, sy)
 
 
-## Settings: a "DBO" button next to the game's REPORT BUG button that opens a flyout
-## with two tabs. Its own layer, so it stays usable while the overlay is hidden.
+## Settings: one flyout for the game's main menu and the in-game DBO button.
 ## This is the only part of the overlay that takes clicks.
 class SettingsLayer extends CanvasLayer:
 	# [key, label, indent] – "@corner" / "@size" are cycle buttons, "-" a separator.
@@ -811,12 +810,22 @@ class SettingsLayer extends CanvasLayer:
 	var reset_stats_pressed: Callable
 	var export_game_data_pressed: Callable
 	var _btn: Button
+	var _main_menu_btn: Button
+	var _main_menu_open := false
+	var _find_main_menu_at := 0.0
 	var _auto_battle_label: Label
 	var _auto_hint_label: Label
 	var _export_status: Label
 	var _export_status_until := 0
 	var _blocker: Control
 	var _fly: PanelContainer
+	var _search: LineEdit
+	var _no_search_results: Label
+	var _tabs: HBoxContainer
+	var _settings_scroll: ScrollContainer
+	var _pages_box: VBoxContainer
+	var _searching := false
+	var _search_hidden: Array[Control] = []
 	var _pages: Array = []
 	var _tab_btns: Array = []
 	var _tab_keys := ["tab_general", "tab_recs", "tab_advanced", "tab_debug"]
@@ -870,27 +879,38 @@ class SettingsLayer extends CanvasLayer:
 		box.add_theme_constant_override("separation", 6)
 		_fly.add_child(box)
 
-		var tabs := HBoxContainer.new()
-		tabs.add_theme_constant_override("separation", 6)
-		box.add_child(tabs)
+		_search = LineEdit.new()
+		_search.clear_button_enabled = true
+		_search.text_changed.connect(_on_search_changed)
+		box.add_child(_search)
+
+		_tabs = HBoxContainer.new()
+		_tabs.add_theme_constant_override("separation", 6)
+		box.add_child(_tabs)
 		for i in _tab_keys.size():
 			var tb := Button.new()
 			tb.text = I18n.t(_tab_keys[i])
 			tb.toggle_mode = true
 			tb.focus_mode = Control.FOCUS_NONE
 			tb.pressed.connect(_show_tab.bind(i, true))
-			tabs.add_child(tb)
+			_tabs.add_child(tb)
 			_tab_btns.append(tb)
 		box.add_child(HSeparator.new())
+		_settings_scroll = ScrollContainer.new()
+		_settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		box.add_child(_settings_scroll)
+		_pages_box = VBoxContainer.new()
+		_pages_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_settings_scroll.add_child(_pages_box)
 		for list in [GENERAL, RECS]:
 			var page := VBoxContainer.new()
 			page.add_theme_constant_override("separation", 2)
 			for it in list:
 				_add_entry(page, it)
-			box.add_child(page)
+			_pages_box.add_child(page)
 			_pages.append(page)
 		var adv_page := _build_advanced_page()
-		box.add_child(adv_page)
+		_pages_box.add_child(adv_page)
 		_pages.append(adv_page)
 		var dbg_page := VBoxContainer.new()
 		dbg_page.add_theme_constant_override("separation", 2)
@@ -899,8 +919,11 @@ class SettingsLayer extends CanvasLayer:
 		var export_btn := _cycle_button(_on_export_game_data_pressed)
 		export_btn.text = "Export Game Data (Shift+F8)"
 		dbg_page.add_child(export_btn)
-		box.add_child(dbg_page)
+		_pages_box.add_child(dbg_page)
 		_pages.append(dbg_page)
+		_no_search_results = Label.new()
+		_no_search_results.hide()
+		_pages_box.add_child(_no_search_results)
 		box.add_child(HSeparator.new())
 		var keys := Label.new()
 		keys.text = "Alt: show alternatives\nShift: show full text\nCtrl: temporarily hide overlay\nF1: stats list\nF6: optimize inventory / clear preview\nShift+F6: apply preview (Solo-PvE)"
@@ -1004,7 +1027,7 @@ class SettingsLayer extends CanvasLayer:
 		return page
 
 	func render_advanced_table(rows: Array) -> void:
-		if not _fly.visible or int(_vals.get("tab", 0)) != 2:
+		if not is_advanced_open():
 			return
 		var empty := rows.is_empty()
 		_adv_empty_lbl.visible = empty
@@ -1049,6 +1072,15 @@ class SettingsLayer extends CanvasLayer:
 	func _ready() -> void:
 		_blocker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	func _exit_tree() -> void:
+		if is_instance_valid(_main_menu_btn):
+			_main_menu_btn.queue_free()
+
+	func _input(ev: InputEvent) -> void:
+		if _main_menu_open and ev.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			_set_open(false)
+
 	## Show the current values (without firing change callbacks).
 	func sync(settings: Dictionary) -> void:
 		_vals = settings.duplicate()
@@ -1060,6 +1092,10 @@ class SettingsLayer extends CanvasLayer:
 		_refresh_labels()
 
 	func _refresh_labels() -> void:
+		_search.placeholder_text = I18n.t("search_settings")
+		_no_search_results.text = I18n.t("search_no_results")
+		if is_instance_valid(_main_menu_btn):
+			_main_menu_btn.text = I18n.t("main_menu_settings")
 		var corner := int(_vals.get("corner", 0)) % CORNER_NAMES.size()
 		_corner_btn.text = "Panel corner: %s" % CORNER_NAMES[corner]
 		_size_btn.text = "Text size: %s" % _size_name(float(_vals.get("text_size", 1.0)))
@@ -1090,6 +1126,8 @@ class SettingsLayer extends CanvasLayer:
 				_checks[it[0]].disabled = not recs
 		if _checks.has("afford_only"):
 			_checks["afford_only"].disabled = not recs or not bool(_vals.get("shop", true))
+		if _searching:
+			_apply_search(_search.text)
 
 	func _size_name(f: float) -> String:
 		for sz in SIZES:
@@ -1149,8 +1187,52 @@ class SettingsLayer extends CanvasLayer:
 		_export_status_until = Time.get_ticks_msec() + 4000
 		_export_status.show()
 
+	func _on_search_changed(query: String) -> void:
+		_apply_search(query)
+		_settings_scroll.scroll_vertical = 0
+
+	func _apply_search(query: String) -> void:
+		for control in _search_hidden:
+			control.show()
+		_search_hidden.clear()
+		query = query.strip_edges()
+		_searching = not query.is_empty()
+		_tabs.visible = not _searching
+		_no_search_results.hide()
+		if not _searching:
+			_show_tab(int(_vals.get("tab", 0)), false)
+			return
+		var found := false
+		for page in _pages:
+			var page_matches := false
+			for row in page.get_children():
+				if _filter_search_row(row, query):
+					page_matches = true
+			page.visible = page_matches
+			found = found or page_matches
+		_no_search_results.visible = not found
+		if _fly.visible:
+			_place()
+
+	func _filter_search_row(control: Control, query: String) -> bool:
+		var matches := false
+		if control is Button:
+			matches = control.text.findn(query) >= 0
+		elif control is HBoxContainer or control is MarginContainer:
+			for child in control.get_children():
+				if _filter_search_row(child, query):
+					matches = true
+		if control.visible and not matches:
+			control.hide()
+			_search_hidden.append(control)
+		return matches
+
 	func _show_tab(i: int, save: bool) -> void:
+		if _searching:
+			return
 		i = clampi(i, 0, _pages.size() - 1)
+		if not _pages[i].visible:
+			_settings_scroll.scroll_vertical = 0
 		for j in _pages.size():
 			_pages[j].visible = j == i
 			_tab_btns[j].set_pressed_no_signal(j == i)
@@ -1164,7 +1246,7 @@ class SettingsLayer extends CanvasLayer:
 		return _fly.is_visible_in_tree()
 
 	func is_advanced_open() -> bool:
-		return _fly.is_visible_in_tree() and _pages.size() > 2 and _pages[2].visible
+		return _fly.is_visible_in_tree() and not _searching and _pages[2].visible
 
 	func render_auto_battle(button: BaseButton, seconds: float) -> void:
 		_show_hint(_auto_battle_label, button, "Auto-start in %.1f s" % (ceilf(seconds * 10.0) / 10.0))
@@ -1196,19 +1278,47 @@ class SettingsLayer extends CanvasLayer:
 	func _toggle() -> void:
 		_set_open(not _fly.visible)
 
-	func _set_open(v: bool) -> void:
+	func _set_open(v: bool, from_main_menu := false) -> void:
+		var restore_focus := _main_menu_open and not v
+		_main_menu_open = v and from_main_menu
 		_fly.visible = v
 		_blocker.visible = v
 		if v:
 			_fly.reset_size()
 			_place()
+			if from_main_menu:
+				_search.grab_focus()
+		elif restore_focus and is_instance_valid(_main_menu_btn) and _main_menu_btn.is_visible_in_tree():
+			_main_menu_btn.grab_focus()
 
 	func _on_block_input(ev: InputEvent) -> void:
 		# Clicking anywhere outside the flyout closes it (and doesn't reach the game).
 		if ev is InputEventMouseButton and ev.pressed:
 			_set_open(false)
 
-	## Called by main every frame: follow the REPORT BUG button, hide on the pause menu.
+	func _attach_main_menu_button() -> void:
+		var scene := get_tree().current_scene
+		if scene == null:
+			return
+		for tabs in scene.find_children("Tabs", "TabContainer", true, false):
+			var panel := tabs.get_parent() as VBoxContainer
+			if panel == null or not panel.is_visible_in_tree():
+				continue
+			if panel.find_child("LanguageOption", true, false) == null or panel.find_child("CRTToggle", true, false) == null:
+				continue
+			var ancestor: Node = panel
+			while ancestor != null and ancestor.name != &"PauseMenu":
+				ancestor = ancestor.get_parent()
+			if ancestor != null:
+				continue
+			_main_menu_btn = Button.new()
+			_main_menu_btn.name = "DboSettingsButton"
+			_main_menu_btn.text = I18n.t("main_menu_settings")
+			_main_menu_btn.pressed.connect(_set_open.bind(true, true))
+			panel.add_child(_main_menu_btn)
+			return
+
+	## Called by main every frame to follow the current settings entry point.
 	func tick(paused: bool, in_run: bool) -> void:
 		if _export_status.visible:
 			_export_status.visible = Time.get_ticks_msec() < _export_status_until
@@ -1224,10 +1334,24 @@ class SettingsLayer extends CanvasLayer:
 			if tree != null:
 				_anchor = tree.root.find_child(ANCHOR_NAME, true, false)
 		var anchor_ok: bool = _anchor is Control and _anchor.is_visible_in_tree()
+		if not paused and not in_run and not anchor_ok and not is_instance_valid(_main_menu_btn) and now >= _find_main_menu_at:
+			_find_main_menu_at = now + 1.0
+			_attach_main_menu_button()
+		var main_menu_visible := not paused and not in_run and not anchor_ok
+		if is_instance_valid(_main_menu_btn):
+			_main_menu_btn.visible = main_menu_visible
+			main_menu_visible = _main_menu_btn.is_visible_in_tree()
+		else:
+			main_menu_visible = false
+		if _main_menu_open:
+			if main_menu_visible:
+				_place()
+			else:
+				_set_open(false)
 		var show_btn: bool = not paused and (anchor_ok or in_run)
 		_btn.visible = show_btn
 		if not show_btn:
-			if _fly.visible:
+			if _fly.visible and not _main_menu_open:
 				_set_open(false)
 			return
 		if anchor_ok and _styled_from != _anchor:
@@ -1254,6 +1378,16 @@ class SettingsLayer extends CanvasLayer:
 
 	func _place() -> void:
 		var vp := get_viewport().get_visible_rect().size if _btn.is_inside_tree() else Vector2(1920, 1080)
+		if _fly.visible:
+			var page_size := _pages_box.get_combined_minimum_size()
+			var chrome_height := _fly.get_combined_minimum_size().y - _settings_scroll.get_combined_minimum_size().y
+			var page_height := minf(page_size.y, maxf(0.0, vp.y - chrome_height - 16.0))
+			var scroll_bar_width := _settings_scroll.get_v_scroll_bar().get_combined_minimum_size().x if page_height < page_size.y else 0.0
+			_settings_scroll.custom_minimum_size = Vector2(page_size.x + scroll_bar_width, page_height)
+		if _main_menu_open:
+			_fly.size = _fly.get_combined_minimum_size()
+			_fly.position = ((vp - _fly.size) * 0.5).max(Vector2(8.0, 8.0))
+			return
 		var bs := _btn.get_combined_minimum_size()
 		if _anchor is Control and _anchor.is_visible_in_tree():
 			var ar: Rect2 = _anchor.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, _anchor.size)
